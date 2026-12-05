@@ -323,7 +323,7 @@ behind a different transport.
 ## License
 
 QTester104 is free software, distributed under the GNU General Public License
-v3.0 (see `License-gpl-3.0.txt`); the source file headers carry the GPL v2 or
+v3.0 (see `LICENSE`); the source file headers carry the GPL v2 or
 later notice.
 
 ## Contributing

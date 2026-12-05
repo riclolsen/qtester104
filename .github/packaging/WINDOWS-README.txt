@@ -9,4 +9,4 @@ QTester104 for Windows 10/11 x64
 
 Keep the Qt DLLs and plugin folders alongside QTester104.exe. Copying only
 QTester104.exe is not sufficient. See readme.txt for application usage and
-License-gpl-3.0.txt for the license.
+LICENSE for the license.

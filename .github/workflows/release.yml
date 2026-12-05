@@ -73,7 +73,7 @@ jobs:
           rm -f QTester104/AppRun
           install -m 755 .github/packaging/AppRun QTester104/AppRun
           cp qtester104.ini QTester104/usr/bin/
-          cp readme.txt License-gpl-3.0.txt QTester104/
+          cp readme.txt LICENSE QTester104/
           test -x QTester104/AppRun
           test -f QTester104/usr/plugins/tls/libqopensslbackend.so
           mkdir dist
@@ -124,7 +124,7 @@ jobs:
           if (!(Test-Path package\tls\qschannelbackend.dll)) { throw "Missing Windows TLS backend" }
           if (!(Test-Path package\vc_redist.x64.exe)) { throw "Missing MSVC runtime installer" }
           Copy-Item .github\packaging\WINDOWS-README.txt package\README-FIRST.txt
-          Copy-Item qtester104.ini, readme.txt, License-gpl-3.0.txt package\
+          Copy-Item qtester104.ini, readme.txt, LICENSE package\
           Compress-Archive -Path package\* -DestinationPath dist\QTester104-windows-x64.zip
       - name: Test extracted Windows package
         shell: pwsh
