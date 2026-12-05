@@ -1,0 +1,257 @@
+# QTester104
+
+QTester104 is a desktop tester for **IEC 60870-5-104**, the telecontrol
+protocol used for data acquisition and control of electrical substations.
+
+It connects to an RTU (or any IEC 104 server) as the controlling station,
+shows the values, quality and time tags it receives, and can send commands back
+to the device. The program is part of the OSHMI (Open Substation HMI) project
+and normally runs as its protocol module, but it also works as a standalone
+protocol tester.
+
+## Features
+
+- One connection per RTU, each in its own tab, from a single configuration file.
+- General interrogation (GI), on demand and periodically.
+- Point table with address, common address, value, ASDU type, cause of
+  transmission, quality flags, number of updates and time tag.
+- Sending commands: single, double and regulating step commands, set-points,
+  counter interrogation, read, clock synchronization, reset process, test and
+  parameter types, with or without the CP56Time2a time tag.
+- Select-before-operate (SBO): the execute step is sent automatically when the
+  select is positively confirmed with the same value.
+- Object addresses in decimal or in the 8-8-8 (three octet) format.
+- TLS connections with client certificates and optional server verification.
+- Message log with copy to clipboard, and a light/dark application theme.
+- Optional OSHMI redundancy bridge over UDP (primary/secondary mode).
+
+## Getting the program
+
+Prebuilt release archives are published on the GitHub Releases page:
+
+- `QTester104-linux-x86_64.tar.gz` — extract and run `QTester104/AppRun`.
+- `QTester104-windows-x64.zip` — extract, run `vc_redist.x64.exe`, then
+  `QTester104.exe` (see `README-FIRST.txt` in the archive).
+
+Both archives are self-contained: Qt libraries and plugins are bundled. If no
+prebuilt package fits your platform, build from source as described below. See
+[.github/packaging/README.md](.github/packaging/README.md) for how the release
+packages are produced.
+
+## Building from source
+
+Requirements:
+
+- **Qt 6.12 LTS** (6.12.0 or a later 6.12.x) with the Widgets and Network
+  modules. `IEC104.pro` stops with an error on older Qt versions.
+- A **C++17** compiler and **qmake** (installed with Qt).
+- Linux additionally needs the usual OpenGL/X11 development packages for the
+  Qt desktop build.
+
+Out-of-source builds are recommended:
+
+```sh
+mkdir build && cd build
+qmake ../IEC104.pro CONFIG+=release
+make -j"$(nproc)"
+```
+
+On Windows (Developer Command Prompt for Visual Studio 2022, a Qt 6.12 MSVC
+x64 kit on `PATH`):
+
+```bat
+mkdir build
+cd build
+qmake ..\IEC104.pro CONFIG+=release CONFIG-=debug CONFIG-=debug_and_release
+nmake
+```
+
+The executable is `build/QTester104` (`build\QTester104.exe` on Windows).
+
+## Configuring
+
+The application is configured with an INI file, looked up in this order:
+
+1. the path given as the **first command-line argument**,
+2. `qtester104.ini` in the **application directory**,
+3. `../conf/qtester104.ini` relative to the current working directory.
+
+Every `[RTUn]` section creates a tab, sorted numerically and titled
+`RTUn - IP_ADDRESS`; when there is no such section, a single `RTU1` tab is
+created. Only the first tab takes part in the OSHMI redundancy bridge.
+`qtester104.ini` in the repository is a sample configuration.
+
+### Global settings
+
+| Section  | Key               | Default | Meaning                                                            |
+| -------- | ----------------- | ------- | ------------------------------------------------------------------ |
+| `IEC104` | `PRIMARY_ADDRESS` | 1       | Link address (OA) the tester uses as the controlling station.       |
+| `I104M`  | `FORCE_PRIMARY`   | 0       | `1` forces this instance to be primary in redundant OSHMI operation. |
+
+### Per-RTU settings (`[RTU1]`, `[RTU2]`, …)
+
+| Key                | Default | Meaning                                                                    |
+| ------------------ | ------- | -------------------------------------------------------------------------- |
+| `IP_ADDRESS`        | —       | IP address or host name of the RTU. When set, the tab connects on startup. |
+| `IP_ADDRESS_BACKUP` | —       | Optional IP address or host name of a backup RTU.                         |
+| `TCP_PORT`          | 2404    | TCP port of the RTU.                                                     |
+| `SECONDARY_ADDRESS` | 1       | Link address (CA) of the RTU.                                            |
+| `ALLOW_COMMANDS`    | 0       | `1` allows commands to be sent to this RTU; `0` blocks all of them.       |
+| `GI_PERIOD`         | 330     | Seconds between automatic general interrogations; `0` disables them.     |
+| `USE_TLS`           | 0       | `1` connects over TLS; `0` uses plain TCP.                              |
+| `CA_CERT_PATH`      | —       | Root CA certificate (PEM) used to verify the server.                     |
+| `LOCAL_CERT_PATH`   | —       | Client certificate (PEM).                                                |
+| `PRIVATE_KEY_PATH`  | —       | Client private key, unencrypted, PEM or DER (RSA, EC or DSA).            |
+| `VERIFY_PEER`       | 0       | `1` verifies the server certificate against `CA_CERT_PATH`.              |
+| `TLS_PEER_NAME`     | —       | Name the server certificate must carry when `VERIFY_PEER=1`; defaults to the connected IP or host. |
+
+If `IP_ADDRESS` is empty, that tab starts disconnected.
+
+### TLS
+
+TLS is configured per RTU. With `USE_TLS=1` the tester connects with
+`QSslSocket` and presents `LOCAL_CERT_PATH`/`PRIVATE_KEY_PATH` to the server.
+Set `VERIFY_PEER=1` to validate the server certificate against
+`CA_CERT_PATH` and, if the certificate is not issued for the address used to
+connect, set `TLS_PEER_NAME` to the name it carries. The TLS checkbox next to
+the Connect button is shown only when `USE_TLS` is enabled, and can be toggled
+at runtime.
+
+## Using the tester
+
+**Connecting.** The RTU address, port and link addresses are loaded from the
+configuration file; when `IP_ADDRESS` is set the tab connects at startup.
+Press **Connect** to connect manually. The connection state and, in redundant
+mode, the current Primary/Secondary role are shown in the tab.
+
+**General interrogation.** Press **GI** to send a general interrogation
+(`C_IC_NA_1`, group 20) and wait for the data. With `GI_PERIOD` set, general
+interrogations are repeated automatically.
+
+**Point table.** The table gets one row per (common address, object address),
+with the columns:
+
+| Column    | Content                                                     |
+| --------- | ----------------------------------------------------------- |
+| `Address` | Information object address, decimal or `low-mid-high` octets. |
+| `CA`      | Common address of the ASDU.                                  |
+| `Value`   | Last acquired value, or command state for command echoes.    |
+| `Type`    | ASDU type identification.                                   |
+| `Cause`   | Cause of transmission.                                      |
+| `Flags`   | Quality flags, see below.                                   |
+| `Count`   | Number of updates received for the point.                    |
+| `TimeTag` | Local arrival time, or the ASDU time tag when one is sent.   |
+
+Quality flags:
+
+- `on` / `off` — single point state, or double point state off/on;
+- `tra` / `ind` — double point transition / indeterminate state;
+- `bl` — blocked;
+- `sb` — substituted;
+- `nt` — not topical;
+- `iv` — invalid;
+- `ov` — overflow (measured values);
+- `t` — transient (step position);
+- `lpc`, `pop`, `se` — parameter change, parameter operation and
+  select/execute bits for command echoes.
+
+Uncheck **Point Mapping** to stop updating the table (the log keeps running).
+**Copy Map** copies the whole table, tab-separated, to the clipboard.
+
+**Sending commands.**
+
+1. Choose the command type in **Command Type**.
+2. Enter the ASDU address (common address) in **ASDU Addr.**
+3. Enter the object address in **Command Address** as a decimal number, or
+   check **8-8-8 IOA Format** and enter the low, mid and high octets
+   separately.
+4. Enter the command value in **Command Value** — the state for single, double
+   and step commands, the set-point for set-point commands and the QOI/QRP/group
+   for interrogation and reset commands.
+5. Choose the qualifier in **Command Duration / KPA** (`QU` for commands,
+   `KPA` and `FRZ` for the other types where applicable).
+6. Check **SBO** to use select-before-operate. The tester then sends the select
+   and, after a positive confirmation carrying the same value, sends the
+   execute automatically. A negative or mismatching confirmation does not
+   execute.
+
+Commands are only sent when `ALLOW_COMMANDS=1`. Addresses must be valid (0 to
+16777215, or 0 to 255 per octet in 8-8-8 format); invalid addresses are
+reported in the log and not sent. Only one command transaction is tracked at a
+time, and a command that gets no response within 30 seconds is reported as
+timed out.
+
+**Log and theme.** The message log shows the protocol frames and errors.
+**Copy Log** copies it to the clipboard, and **AutoScroll** keeps the newest
+messages visible. **Change application theme** switches between the light and
+dark themes for every tab.
+
+## OSHMI integration
+
+The first tab (the lowest `RTUn`) can act as the protocol module of OSHMI
+(Open Substation HMI): it forwards received points to the HMI and accepts
+commands from it:
+
+- received points are sent over UDP to port **8099**;
+- commands are accepted on UDP port **8098**.
+
+By default the command socket listens on localhost only. To run a redundant
+pair, set `[REDUNDANCY] OTHER_HMI_IP` in `../conf/hmi.ini`; the tester then
+also accepts commands from the other machine and uses its keep-alive messages
+to decide whether it is the primary or the secondary instance (only the primary
+connects to the RTU). `[I104M] FORCE_PRIMARY=1` forces the primary role. To
+start hidden when run by the HMI, set `[RUN] HIDE=1` in the same file.
+
+The I104M messages use two UDP port constants defined in `mainwindow.h` and are
+logged in the message log.
+
+## Tests
+
+Protocol behaviour tests for the base classes live in
+`tests/protocol_tests/`. They drive `iec104_class` over an in-memory byte
+stream instead of a real connection and check `QIec104`'s data hand-off and
+connect control; the connection check uses an unroutable address, so no live
+RTU is needed.
+
+```sh
+mkdir build-tests && cd build-tests
+qmake ../tests/protocol_tests/protocol_tests.pro CONFIG+=release
+make -j"$(nproc)"
+./protocol_tests
+```
+
+Each check prints `PASS` or `FAIL`; the exit code is the number of failures.
+On a headless Linux machine, run it with `QT_QPA_PLATFORM=offscreen`.
+
+## Repository layout
+
+| Path                            | Content                                                  |
+| ------------------------------- | -------------------------------------------------------- |
+| `IEC104.pro`                    | qmake project of the application.                        |
+| `main.cpp`                      | Entry point and metatype registration.                   |
+| `appwindow.*`                   | Tab container; one tab per `[RTUn]` section.              |
+| `mainwindow.*`                  | RTU tab: UI logic, configuration, commands.              |
+| `mainwindow.ui`                 | Qt Designer form.                                        |
+| `iec104_class.*`                | Protocol engine; pure C++, no platform or GUI dependencies. |
+| `qiec104.*`                     | Qt transport: TCP/TLS socket and worker thread.           |
+| `iec104_types.h`                | Protocol structures and ASDU types.                       |
+| `logmsg.*`                      | Log message buffers.                                     |
+| `qtester104.ini`                | Sample configuration.                                    |
+| `tests/protocol_tests/`         | Protocol behaviour tests.                                |
+| `.github/packaging/`            | Release packaging, start-up smoke tests.                 |
+| `.github/workflows/release.yml` | Release build workflow.                                  |
+
+The protocol classes (`iec104_class`, `iec104_types.h`, `logmsg`) are plain C++
+and can be used to build other applications with a different compiler, library
+or SDK.
+
+## License
+
+QTester104 is free software, distributed under the GNU General Public License
+v3.0 (see `License-gpl-3.0.txt`); the source file headers carry the GPL v2 or
+later notice.
+
+## Contributing
+
+Bug reports, patches and comments are welcome — please open an issue or a pull
+request.
