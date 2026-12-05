@@ -188,6 +188,78 @@ timed out.
 messages visible. **Change application theme** switches between the light and
 dark themes for every tab.
 
+## ASDU types
+
+Type identifications handled by the tester, numbered as in `iec104_class.h`;
+the payload layouts are in `iec104_types.h`. Monitoring types are decoded
+into the point table, command types can be sent from **Command Type** and
+their echoes update the table, and the system types drive interrogation and
+time synchronization.
+
+**Monitoring (RTU to tester)** — all decoded:
+
+| Type | Identification | Content                                                       |
+| ---: | -------------- | ------------------------------------------------------------- |
+|    1 | `M_SP_NA_1`    | Single point.                                                 |
+|    3 | `M_DP_NA_1`    | Double point.                                                 |
+|    5 | `M_ST_NA_1`    | Step position.                                                |
+|    7 | `M_BO_NA_1`    | 32-bit bitstring.                                             |
+|    9 | `M_ME_NA_1`    | Normalized measured value.                                    |
+|   11 | `M_ME_NB_1`    | Scaled measured value.                                        |
+|   13 | `M_ME_NC_1`    | Short floating point measured value.                          |
+|   15 | `M_IT_NA_1`    | Integrated totals.                                            |
+|   20 | `M_PS_NA_1`    | Packed single point with status change detection.             |
+|   21 | `M_ME_ND_1`    | Normalized measured value without quality descriptor.         |
+|   30 | `M_SP_TB_1`    | Single point with CP56Time2a time tag.                        |
+|   31 | `M_DP_TB_1`    | Double point with CP56Time2a time tag.                        |
+|   32 | `M_ST_TB_1`    | Step position with CP56Time2a time tag.                       |
+|   33 | `M_BO_TB_1`    | 32-bit bitstring with CP56Time2a time tag.                    |
+|   34 | `M_ME_TD_1`    | Normalized measured value with CP56Time2a time tag.           |
+|   35 | `M_ME_TE_1`    | Scaled measured value with CP56Time2a time tag.               |
+|   36 | `M_ME_TF_1`    | Short floating point measured value with CP56Time2a time tag. |
+|   37 | `M_IT_TB_1`    | Integrated totals with CP56Time2a time tag.                  |
+|   38 | `M_EP_TD_1`    | Event of protection equipment with CP56Time2a time tag.       |
+|   39 | `M_EP_TE_1`    | Start events of protection equipment with CP56Time2a time tag. |
+|   40 | `M_EP_TF_1`    | Output circuit information of protection equipment with CP56Time2a time tag. |
+
+**Commands (tester to RTU)** — selectable in **Command Type**:
+
+| Type | Identification | Content                                                     |
+| ---: | -------------- | ----------------------------------------------------------- |
+|   45 | `C_SC_NA_1`    | Single command.                                             |
+|   46 | `C_DC_NA_1`    | Double command.                                             |
+|   47 | `C_RC_NA_1`    | Regulating step command.                                    |
+|   48 | `C_SE_NA_1`    | Set-point, normalized value.                                |
+|   49 | `C_SE_NB_1`    | Set-point, scaled value.                                    |
+|   50 | `C_SE_NC_1`    | Set-point, short floating point value.                      |
+|   58 | `C_SC_TA_1`    | Single command with CP56Time2a time tag.                     |
+|   59 | `C_DC_TA_1`    | Double command with CP56Time2a time tag.                     |
+|   60 | `C_RC_TA_1`    | Regulating step command with CP56Time2a time tag.            |
+|   61 | `C_SE_TA_1`    | Set-point, normalized value, with CP56Time2a time tag.       |
+|   62 | `C_SE_TB_1`    | Set-point, scaled value, with CP56Time2a time tag.           |
+|   63 | `C_SE_TC_1`    | Set-point, short floating point value, with CP56Time2a tag.  |
+|  101 | `C_CI_NA_1`    | Counter interrogation command.                              |
+|  102 | `C_RD_NA_1`    | Read command.                                               |
+|  103 | `C_CS_NA_1`    | Clock synchronization command.                              |
+|  105 | `C_RP_NA_1`    | Reset process command.                                      |
+|  107 | `C_TS_TA_1`    | Test command with CP56Time2a time tag.                       |
+|  110 | `P_ME_NA_1`    | Parameter of measured value, normalized value.               |
+|  111 | `P_ME_NB_1`    | Parameter of measured value, scaled value.                   |
+|  112 | `P_ME_NC_1`    | Parameter of measured value, short floating point value.     |
+|  113 | `P_AC_NA_1`    | Parameter activation.                                      |
+
+**System**
+
+| Type | Identification | Content                                                        |
+| ---: | -------------- | -------------------------------------------------------------- |
+|   70 | `M_EI_NA_1`    | End of initialization, logged when the RTU restarts.           |
+|  100 | `C_IC_NA_1`    | General interrogation, group 20: sent by **GI**, repeated when `GI_PERIOD` is set. |
+
+Types 51 `C_BO_NA_1` and 64 `C_BO_TA_1` are decoded when received but are not
+offered in **Command Type**. Types 104 `C_TS_NA_1`, 106 `C_CD_NA_1` and
+120–126 `F_*` are recognized by name in the log, but their payloads are not
+decoded.
+
 ## OSHMI integration
 
 The first tab (the lowest `RTUn`) can act as the protocol module of OSHMI

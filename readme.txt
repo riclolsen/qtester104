@@ -149,6 +149,36 @@ Copy Log copies the message log to the clipboard and AutoScroll keeps the
 newest messages visible. Change application theme switches between the light
 and dark themes for every tab.
 
+ASDU TYPES
+----------
+The type identifications handled by the tester, numbered as in
+iec104_class.h; the payload layouts are in iec104_types.h. Monitoring types
+are decoded into the point table, command types are sent from Command Type,
+and the system types drive interrogation and time synchronization.
+
+Monitoring, decoded: 1 M_SP_NA_1 (single point), 3 M_DP_NA_1 (double point),
+5 M_ST_NA_1 (step position), 7 M_BO_NA_1 (32-bit bitstring), 9 M_ME_NA_1
+(normalized), 11 M_ME_NB_1 (scaled), 13 M_ME_NC_1 (short floating point),
+15 M_IT_NA_1 (integrated totals), 20 M_PS_NA_1 (packed single point with
+status change detection), 21 M_ME_ND_1 (normalized without quality), and the
+time-tagged versions 30 M_SP_TB_1, 31 M_DP_TB_1, 32 M_ST_TB_1, 33 M_BO_TB_1,
+34 M_ME_TD_1, 35 M_ME_TE_1, 36 M_ME_TF_1, 37 M_IT_TB_1, 38 M_EP_TD_1,
+39 M_EP_TE_1 and 40 M_EP_TF_1, all with CP56Time2a.
+
+Commands, selectable: 45 C_SC_NA_1, 46 C_DC_NA_1, 47 C_RC_NA_1, 48 C_SE_NA_1,
+49 C_SE_NB_1, 50 C_SE_NC_1, 58 C_SC_TA_1, 59 C_DC_TA_1, 60 C_RC_TA_1,
+61 C_SE_TA_1, 62 C_SE_TB_1, 63 C_SE_TC_1, 101 C_CI_NA_1, 102 C_RD_NA_1,
+103 C_CS_NA_1, 105 C_RP_NA_1, 107 C_TS_TA_1, 110 P_ME_NA_1, 111 P_ME_NB_1,
+112 P_ME_NC_1 and 113 P_AC_NA_1.
+
+System: 70 M_EI_NA_1 (end of initialization, logged when the RTU restarts)
+and 100 C_IC_NA_1 (general interrogation, group 20, sent by GI and repeated
+when GI_PERIOD is set).
+
+Types 51 C_BO_NA_1 and 64 C_BO_TA_1 are decoded when received but are not
+offered in Command Type. Types 104 C_TS_NA_1, 106 C_CD_NA_1 and 120-126 F_*
+are recognized by name in the log, but their payloads are not decoded.
+
 OSHMI INTEGRATION
 -----------------
 The first tab (the lowest RTUn) can act as the protocol module of the OSHMI
