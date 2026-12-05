@@ -32,8 +32,10 @@ protocol tester.
 Prebuilt release archives are published on the GitHub Releases page:
 
 - `QTester104-linux-x86_64.tar.gz` — extract and run `QTester104/AppRun`.
+  Edit `QTester104/usr/bin/qtester104.ini` to configure it.
 - `QTester104-windows-x64.zip` — extract, run `vc_redist.x64.exe`, then
-  `QTester104.exe` (see `README-FIRST.txt` in the archive).
+  `QTester104.exe` (see `README-FIRST.txt` in the archive). Edit the adjacent
+  `qtester104.ini` to configure it.
 
 Both archives are self-contained: Qt libraries and plugins are bundled. If no
 prebuilt package fits your platform, build from source as described below. See
@@ -322,9 +324,19 @@ behind a different transport.
 
 ## License
 
+Copyright © 2010-present Ricardo L. Olsen.
+
 QTester104 is free software, distributed under the GNU General Public License
-v3.0 (see `LICENSE`); the source file headers carry the GPL v2 or
+v3.0 (see [`LICENSE`](LICENSE)); the source file headers carry the GPL v2 or
 later notice.
+
+The software is provided "as is", without warranty of any kind, express or
+implied, including but not limited to the warranties of merchantability,
+fitness for a particular purpose and noninfringement. In no event shall the
+authors or copyright holders be liable for any claim, damages or other
+liability, whether in an action of contract, tort or otherwise, arising from,
+out of or in connection with the software or the use or other dealings in the
+software.
 
 ## Contributing
 
