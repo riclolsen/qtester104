@@ -9,6 +9,8 @@ to the device. The program is part of the OSHMI (Open Substation HMI) project
 and normally runs as its protocol module, but it also works as a standalone
 protocol tester.
 
+![The RTU tab connected to a live RTU: received frames in the message log and the point table filled by a general interrogation](screenshot.png)
+
 ## Features
 
 - One connection per RTU, each in its own tab, from a single configuration file.
@@ -241,9 +243,10 @@ On a headless Linux machine, run it with `QT_QPA_PLATFORM=offscreen`.
 | `.github/packaging/`            | Release packaging, start-up smoke tests.                 |
 | `.github/workflows/release.yml` | Release build workflow.                                  |
 
-The protocol classes (`iec104_class`, `iec104_types.h`, `logmsg`) are plain C++
-and can be used to build other applications with a different compiler, library
-or SDK.
+The protocol engine (`iec104_class`, `iec104_types.h`) needs only Qt Core, for
+containers and metatypes; it has no GUI, socket or TLS code. The transport
+lives in `qiec104`, so the engine can be reused in another Qt application
+behind a different transport.
 
 ## License
 
@@ -254,4 +257,5 @@ later notice.
 ## Contributing
 
 Bug reports, patches and comments are welcome — please open an issue or a pull
-request.
+request. See [CONTRIBUTING.md](CONTRIBUTING.md) for what a report should
+include, how to run the tests and the code conventions.

@@ -24,9 +24,10 @@ The tester connects to an RTU (or any IEC 104 server) as the controlling
 station. It can poll substation data and issue commands to the device, and
 shows the values, quality and time tags it receives.
 
-The base protocol classes (iec104_class, iec104_types.h, logmsg) are pure C++
-without any platform or non-standard library dependencies, and can be used to
-develop software with another compiler, library or SDK.
+The protocol engine (iec104_class, iec104_types.h) needs only Qt Core, for
+containers and metatypes; it has no GUI, socket or TLS code. The transport
+lives in qiec104, so the engine can be reused in another Qt application
+behind a different transport.
 
 The software is part of a full substation HMI project (OSHMI - Open Substation
 HMI). It functions as a protocol module for the HMI, but can also be used as a
