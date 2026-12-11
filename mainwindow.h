@@ -98,14 +98,15 @@ class MainWindow : public QMainWindow {
   void queueProtocolCall(const std::function<void(QIec104*)>& fn);
   void queueProtocolCommand(const iec_obj& obj, bool fromI104M = false,
                             bool continuesTransaction = false);
-  bool commandPending() const;
-  void endCommand();
+  struct SentCommand;
+  SentCommand* pendingCommandFor(unsigned ca, unsigned address);
+  void endCommand(unsigned ca, unsigned address);
   void reportCommandFailure(const iec_obj& obj, const char* why);
   bool readCommandAddress(unsigned* address);
   void processDataIndication(const QVector<iec_obj>& objects);
   static QPalette lightPalette();
   static QPalette darkPalette();
-  bool commandResponseMatches(const iec_obj& resp) const;
+  SentCommand* matchingCommand(const iec_obj& resp);
   void sendI104MCommandResponse(const iec_obj& obj);
   // one table row per (common address, object address)
   enum PointColumn { ColAddress, ColCA, ColValue, ColType, ColCause, ColFlags,
@@ -142,17 +143,18 @@ class MainWindow : public QMainWindow {
   bool pointTableResizePending;
   int logTickCount;
 
-  // last command sent, used to pair slave responses with it (select before
-  // operate executes only on the confirmation of this exact transaction)
+  // commands awaiting a response, one per object (pointKey(ca, address)),
+  // used to pair slave responses with them (select before operate executes
+  // only on the confirmation of its own transaction); commands to different
+  // objects may be outstanding at the same time, as IEC 60870-5-104 allows
   struct SentCommand {
-    bool active = false;
     bool fromI104M = false;
     iec_obj cmd{};
     QElapsedTimer sentAt;
   };
-  SentCommand LastCommand;
+  QHash<quint64, SentCommand> PendingCommands;
   static constexpr qint64 CommandResponseTimeoutMs = 30000;
-  QTimer* tmCommandTimeout = nullptr; // reports a command left unanswered
+  QTimer* tmCommandTimeout = nullptr; // reports commands left unanswered
   int SendCommands;             // 1 = allow sending commands, 0 = don't send commands
   int Hide;
   int PrimaryAddress;

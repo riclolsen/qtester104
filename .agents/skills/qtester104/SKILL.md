@@ -128,7 +128,8 @@ Rules the tester enforces:
 - The target section must have `ALLOW_COMMANDS=1`.
 - Addresses must be valid: 0-16777215 decimal, or 0-255 per octet in
   8-8-8 format. Invalid addresses are logged and not sent.
-- Only one command transaction is tracked at a time.
+- Commands to different objects may be outstanding at the same time; a new
+  command to an object whose previous command is still unanswered is refused.
 - A command with no response within 30 seconds is logged as timed out.
 
 Watch the log for the select confirmation, the execute confirmation and

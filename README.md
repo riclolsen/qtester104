@@ -181,8 +181,10 @@ Uncheck **Point Mapping** to stop updating the table (the log keeps running).
 
 Commands are only sent when `ALLOW_COMMANDS=1`. Addresses must be valid (0 to
 16777215, or 0 to 255 per octet in 8-8-8 format); invalid addresses are
-reported in the log and not sent. Only one command transaction is tracked at a
-time, and a command that gets no response within 30 seconds is reported as
+reported in the log and not sent. Commands to different objects may be
+outstanding at the same time; a new command to an object that still has a
+command awaiting its response is refused (ANOTHER COMMAND TO THIS OBJECT IS IN
+PROGRESS). A command that gets no response within 30 seconds is reported as
 timed out.
 
 **Log and theme.** The message log shows the protocol frames and errors.

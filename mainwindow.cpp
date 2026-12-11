@@ -147,9 +147,14 @@ static bool tracksResponse(unsigned type) {
   }
 }
 
-bool MainWindow::commandPending() const {
-  return LastCommand.active &&
-         LastCommand.sentAt.elapsed() <= CommandResponseTimeoutMs;
+// the transaction pending on an object, if it has not yet timed out
+MainWindow::SentCommand* MainWindow::pendingCommandFor(unsigned ca,
+                                                       unsigned address) {
+  auto it = PendingCommands.find(pointKey(ca, address));
+  if (it == PendingCommands.end() ||
+      it->sentAt.elapsed() > CommandResponseTimeoutMs)
+    return nullptr;
+  return &it.value();
 }
 
 // negative confirmation to OSHMI for a command it requested that did not
@@ -162,18 +167,32 @@ void MainWindow::reportCommandFailure(const iec_obj& obj, const char* why) {
   sendI104MCommandResponse(resp);
 }
 
-void MainWindow::endCommand() {
-  LastCommand.active = false;
-  tmCommandTimeout->stop();
+void MainWindow::endCommand(unsigned ca, unsigned address) {
+  PendingCommands.remove(pointKey(ca, address));
+  if (PendingCommands.isEmpty())
+    tmCommandTimeout->stop();
 }
 
+// drops (and reports) every transaction left unanswered past the timeout
 void MainWindow::slot_commandTimeout() {
-  if (!LastCommand.active)
-    return;
-  LastCommand.active = false;
-  i104->mLog.pushMsg("     *** COMMAND TIMEOUT: NO RESPONSE FROM THE SLAVE");
-  if (LastCommand.fromI104M)
-    reportCommandFailure(LastCommand.cmd, "COMMAND TIMED OUT, NO RESPONSE FROM IEC104 SLAVE");
+  for (auto it = PendingCommands.begin(); it != PendingCommands.end();) {
+    if (it->sentAt.elapsed() <= CommandResponseTimeoutMs) {
+      ++it;
+      continue;
+    }
+    const SentCommand expired = it.value();
+    it = PendingCommands.erase(it);
+    i104->mLog.pushMsg(QString("     *** COMMAND TIMEOUT: NO RESPONSE FROM THE SLAVE "
+                               "(CA %1, ADDRESS %2)")
+                           .arg(expired.cmd.ca)
+                           .arg(expired.cmd.address)
+                           .toStdString()
+                           .c_str());
+    if (expired.fromI104M)
+      reportCommandFailure(expired.cmd, "COMMAND TIMED OUT, NO RESPONSE FROM IEC104 SLAVE");
+  }
+  if (PendingCommands.isEmpty())
+    tmCommandTimeout->stop();
 }
 
 void MainWindow::queueProtocolCommand(const iec_obj& obj, bool fromI104M,
@@ -186,19 +205,22 @@ void MainWindow::queueProtocolCommand(const iec_obj& obj, bool fromI104M,
 
   const bool tracked = tracksResponse(command.type);
   if (tracked) {
-    // one command transaction at a time: a second one would replace the
-    // tracking of the first, losing its execute step or its OSHMI response
-    if (!continuesTransaction && commandPending()) {
-      i104->mLog.pushMsg("     ANOTHER COMMAND IS IN PROGRESS, NOT SENT");
+    slot_commandTimeout(); // settle transactions that already timed out
+    // one transaction per object: a second one on the same object would
+    // replace the tracking of the first, losing its execute step or its
+    // OSHMI response; commands to other objects are not held back
+    if (!continuesTransaction && pendingCommandFor(command.ca, command.address)) {
+      i104->mLog.pushMsg("     ANOTHER COMMAND TO THIS OBJECT IS IN PROGRESS, NOT SENT");
       if (fromI104M)
-        reportCommandFailure(command, "COMMAND REFUSED, ANOTHER COMMAND IN PROGRESS");
+        reportCommandFailure(command, "COMMAND REFUSED, ANOTHER COMMAND TO THIS OBJECT IN PROGRESS");
       return;
     }
-    LastCommand.active = true;
-    LastCommand.fromI104M = fromI104M;
-    LastCommand.cmd = command;
-    LastCommand.sentAt.start();
-    tmCommandTimeout->start(int(CommandResponseTimeoutMs));
+    SentCommand& pending = PendingCommands[pointKey(command.ca, command.address)];
+    pending.fromI104M = fromI104M;
+    pending.cmd = command;
+    pending.sentAt.start();
+    if (!tmCommandTimeout->isActive())
+      tmCommandTimeout->start();
   }
 
   if (!SendCommands) {
@@ -213,14 +235,13 @@ void MainWindow::queueProtocolCommand(const iec_obj& obj, bool fromI104M,
       Qt::QueuedConnection);
 }
 
-// a response belongs to the last command only if it refers to the same
-// type, object and common address, and arrives before the timeout
-bool MainWindow::commandResponseMatches(const iec_obj& resp) const {
-  if (!commandPending())
-    return false;
-  const iec_obj& cmd = LastCommand.cmd;
-  return resp.type == cmd.type && resp.address == cmd.address &&
-         resp.ca == cmd.ca;
+// a response belongs to the command pending on its object only if it has
+// the same type and arrives before the timeout
+MainWindow::SentCommand* MainWindow::matchingCommand(const iec_obj& resp) {
+  SentCommand* pending = pendingCommandFor(resp.ca, resp.address);
+  if (pending == nullptr || pending->cmd.type != resp.type)
+    return nullptr;
+  return pending;
 }
 
 static bool sameCommandValue(const iec_obj& a, const iec_obj& b) {
@@ -419,7 +440,7 @@ MainWindow::MainWindow(const QString& iniPath,
   tmUiDataPump = new QTimer();
   tmI104M_kamsg = new QTimer();
   tmCommandTimeout = new QTimer(this);
-  tmCommandTimeout->setSingleShot(true);
+  tmCommandTimeout->setInterval(1000); // sweeps for expired transactions
   connect(tmCommandTimeout, &QTimer::timeout, this, &MainWindow::slot_commandTimeout);
 
   i104->moveToThread(&protocolThread);
@@ -1231,9 +1252,12 @@ void MainWindow::slot_tcpdisconnect() {
 
   ui->lbStatus->setText("<font color='red'> TCP DISCONNECTED!</font>");
   // responses from a previous connection don't count; tell OSHMI it failed
-  if (LastCommand.active && LastCommand.fromI104M)
-    reportCommandFailure(LastCommand.cmd, "CONNECTION LOST BEFORE THE COMMAND RESPONSE");
-  endCommand();
+  const QHash<quint64, SentCommand> lost = PendingCommands;
+  PendingCommands.clear();
+  tmCommandTimeout->stop();
+  for (const SentCommand& pending : lost)
+    if (pending.fromI104M)
+      reportCommandFailure(pending.cmd, "CONNECTION LOST BEFORE THE COMMAND RESPONSE");
   ui->pbGI->setEnabled(false);
   ui->pbSendCommandsButton->setEnabled(false);
 
@@ -1356,8 +1380,10 @@ void MainWindow::slot_commandActRespIndication(const iec_obj& obj) {
     row.cell[ColTimeTag]->setText(buftt);
   }
 
-  if (!commandResponseMatches(obj))
+  const SentCommand* pending = matchingCommand(obj);
+  if (pending == nullptr)
     return;
+  const SentCommand sent = *pending; // the entry may be replaced or removed
 
   i104->mLog.pushMsg("     COMMAND CONF INDICATION");
   const bool is_select = (obj.se == iec104_class::SELECT);
@@ -1366,32 +1392,31 @@ void MainWindow::slot_commandActRespIndication(const iec_obj& obj) {
     // only the activation confirmation of the select that is pending (same
     // value, still a select) may trigger the execute, and only once
     if (obj.cause != iec104_class::ACTCONFIRM ||
-        LastCommand.cmd.se != iec104_class::SELECT)
+        sent.cmd.se != iec104_class::SELECT)
       return;
     if (obj.pn == iec104_class::POSITIVE) {
-      if (sameCommandValue(obj, LastCommand.cmd)) {
-        iec_obj executeObj = LastCommand.cmd;
+      if (sameCommandValue(obj, sent.cmd)) {
+        iec_obj executeObj = sent.cmd;
         executeObj.se = iec104_class::EXECUTE;
-        queueProtocolCommand(executeObj, LastCommand.fromI104M, true);
+        queueProtocolCommand(executeObj, sent.fromI104M, true);
       } else {
         i104->mLog.pushMsg("     SELECT CONFIRMATION VALUE MISMATCH, NOT EXECUTED");
-        const SentCommand failed = LastCommand;
-        endCommand();
-        if (failed.fromI104M)
-          reportCommandFailure(failed.cmd, "SELECT CONFIRMED WITH ANOTHER VALUE, NOT EXECUTED");
+        endCommand(obj.ca, obj.address);
+        if (sent.fromI104M)
+          reportCommandFailure(sent.cmd, "SELECT CONFIRMED WITH ANOTHER VALUE, NOT EXECUTED");
       }
       return;
     }
     // negative select confirmation: report it below
-    endCommand();
+    endCommand(obj.ca, obj.address);
   } else if (obj.cause == iec104_class::ACTTERM) {
-    endCommand();
+    endCommand(obj.ca, obj.address);
     return;
   } else if (obj.cause == iec104_class::REQUEST ||
              obj.cause == iec104_class::ACTCONFIRM) {
     // final answer for the transaction (activation termination, when the
     // slave sends one, is not needed to free the next command)
-    endCommand();
+    endCommand(obj.ca, obj.address);
   } else if (obj.cause != iec104_class::ACTIVATION) {
     return;
   }
@@ -1407,14 +1432,10 @@ void MainWindow::slot_commandActRespIndication(const iec_obj& obj) {
 // command not transmitted (commands disabled, link not ready or type not
 // supported): tell OSHMI it failed instead of leaving it waiting
 void MainWindow::slot_commandRejected(const iec_obj& obj) {
-  const bool wasPending = LastCommand.active &&
-                          LastCommand.cmd.type == obj.type &&
-                          LastCommand.cmd.address == obj.address;
-  const bool fromI104M = wasPending && LastCommand.fromI104M;
-  if (wasPending) {
-    LastCommand.active = false;
-    tmCommandTimeout->stop();
-  }
+  const SentCommand* pending = matchingCommand(obj);
+  const bool fromI104M = pending != nullptr && pending->fromI104M;
+  if (pending != nullptr)
+    endCommand(obj.ca, obj.address);
   if (fromI104M)
     reportCommandFailure(obj, "COMMAND NOT SENT TO IEC104 SLAVE");
 }
