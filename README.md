@@ -231,6 +231,27 @@ time synchronization.
 |   39 | `M_EP_TE_1`    | Start events of protection equipment with CP56Time2a time tag. |
 |   40 | `M_EP_TF_1`    | Output circuit information of protection equipment with CP56Time2a time tag. |
 
+**IEC 60870-5-101 monitoring types with CP24Time2a time tag** — not allowed in
+IEC-104, decoded to test devices that send them anyway. CP24Time2a carries only
+the minute and milliseconds: the hour and date are taken from the local clock
+(a minute later than the current one is placed in the previous hour), and the
+log notes it. The point table shows the type received; OSHMI gets the CP56Time2a
+equivalent in brackets.
+
+| Type | Identification | Content                                                   |
+| ---: | -------------- | --------------------------------------------------------- |
+|    2 | `M_SP_TA_1`    | Single point with CP24Time2a time tag (`M_SP_TB_1`).      |
+|    4 | `M_DP_TA_1`    | Double point with CP24Time2a time tag (`M_DP_TB_1`).      |
+|    6 | `M_ST_TA_1`    | Step position with CP24Time2a time tag (`M_ST_TB_1`).     |
+|    8 | `M_BO_TA_1`    | 32-bit bitstring with CP24Time2a time tag (`M_BO_TB_1`).  |
+|   10 | `M_ME_TA_1`    | Normalized value with CP24Time2a time tag (`M_ME_TD_1`).  |
+|   12 | `M_ME_TB_1`    | Scaled value with CP24Time2a time tag (`M_ME_TE_1`).      |
+|   14 | `M_ME_TC_1`    | Floating point value with CP24Time2a time tag (`M_ME_TF_1`). |
+|   16 | `M_IT_TA_1`    | Integrated totals with CP24Time2a time tag (`M_IT_TB_1`). |
+|   17 | `M_EP_TA_1`    | Event of protection equipment (`M_EP_TD_1`).              |
+|   18 | `M_EP_TB_1`    | Start events of protection equipment (`M_EP_TE_1`).       |
+|   19 | `M_EP_TC_1`    | Output circuit information of protection equipment (`M_EP_TF_1`). |
+
 **Commands (tester to RTU)** — selectable in **Command Type**:
 
 | Type | Identification | Content                                                     |
@@ -247,10 +268,14 @@ time synchronization.
 |   61 | `C_SE_TA_1`    | Set-point, normalized value, with CP56Time2a time tag.       |
 |   62 | `C_SE_TB_1`    | Set-point, scaled value, with CP56Time2a time tag.           |
 |   63 | `C_SE_TC_1`    | Set-point, short floating point value, with CP56Time2a tag.  |
+|   51 | `C_BO_NA_1`    | 32-bit bitstring command; value in decimal or `0x` hex.      |
+|   64 | `C_BO_TA_1`    | 32-bit bitstring command with CP56Time2a time tag.           |
 |  101 | `C_CI_NA_1`    | Counter interrogation command.                              |
 |  102 | `C_RD_NA_1`    | Read command.                                               |
 |  103 | `C_CS_NA_1`    | Clock synchronization command.                              |
-|  105 | `C_RP_NA_1`    | Reset process command.                                      |
+|  104 | `C_TS_NA_1`    | Test command, pattern 0x55AA (IEC-101 only, see below).     |
+|  105 | `C_RP_NA_1`    | Reset process command; the value is the QRP (1 general reset, 2 event buffer). |
+|  106 | `C_CD_NA_1`    | Delay acquisition command (IEC-101 only, see below).        |
 |  107 | `C_TS_TA_1`    | Test command with CP56Time2a time tag.                       |
 |  110 | `P_ME_NA_1`    | Parameter of measured value, normalized value.               |
 |  111 | `P_ME_NB_1`    | Parameter of measured value, scaled value.                   |
@@ -261,13 +286,19 @@ time synchronization.
 
 | Type | Identification | Content                                                        |
 | ---: | -------------- | -------------------------------------------------------------- |
-|   70 | `M_EI_NA_1`    | End of initialization, logged when the RTU restarts.           |
+|   70 | `M_EI_NA_1`    | End of initialization, logged with its cause (local power on, local manual reset, remote reset) and whether local parameters changed. |
 |  100 | `C_IC_NA_1`    | General interrogation, group 20: sent by **GI**, repeated when `GI_PERIOD` is set. |
 
-Types 51 `C_BO_NA_1` and 64 `C_BO_TA_1` are decoded when received but are not
-offered in **Command Type**. Types 104 `C_TS_NA_1`, 106 `C_CD_NA_1` and
-120–126 `F_*` are recognized by name in the log, but their payloads are not
-decoded.
+The confirmations of the station commands (counter interrogation, clock
+synchronization, reset process and the test commands) are decoded, logged and
+tracked like the other commands: a command without an answer in 30 seconds is
+reported as timed out. A test command activation from the RTU is confirmed
+with its own test sequence counter and time tag.
+
+Types 104 `C_TS_NA_1` and 106 `C_CD_NA_1` belong to IEC 60870-5-101 and are
+not part of IEC-104: they are offered to check how an RTU rejects them (cause
+44, unknown type) or handles them. The file transfer types 120–127 `F_*` are
+recognized by name in the log, but their payloads are not decoded.
 
 ## OSHMI integration
 

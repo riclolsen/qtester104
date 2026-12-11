@@ -139,6 +139,16 @@ Use 1 or 2 for digital double</string>
       </item>
       <item>
        <property name="text">
+        <string>51: Bitstring of 32 bits - C_BO_NA_1</string>
+       </property>
+      </item>
+      <item>
+       <property name="text">
+        <string>64: Bitstring of 32 bits with time tag - C_BO_TA_1</string>
+       </property>
+      </item>
+      <item>
+       <property name="text">
         <string>101: Counter Interrogation Command - C_CI_NA_1</string>
        </property>
       </item>
@@ -154,7 +164,17 @@ Use 1 or 2 for digital double</string>
       </item>
       <item>
        <property name="text">
+        <string>104: Test Command, IEC-101 only - C_TS_NA_1</string>
+       </property>
+      </item>
+      <item>
+       <property name="text">
         <string>105: Reset Process Command - C_RP_NA_1</string>
+       </property>
+      </item>
+      <item>
+       <property name="text">
+        <string>106: Delay Acquisition Command, IEC-101 only - C_CD_NA_1</string>
        </property>
       </item>
       <item>

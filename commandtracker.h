@@ -3,11 +3,13 @@
 
 // Pairs IEC 60870-5-104 command responses with the commands that caused them.
 //
-// One transaction is tracked per object (common address + information object
-// address): commands to different objects may be outstanding at the same
-// time, a second command to an object still waiting for its answer is
-// refused. Pure logic, no Qt event loop or UI: times are passed in (ms from
-// any monotonic clock) so it can be driven directly by tests.
+// One transaction is tracked per command type and object (common address +
+// information object address): commands to different objects may be
+// outstanding at the same time, a second command of the same type to an
+// object still waiting for its answer is refused. Station commands (counter
+// interrogation, clock sync, reset process, test) use object address 0, so
+// the type keeps them apart. Pure logic, no Qt event loop or UI: times are
+// passed in (ms from any monotonic clock) so tests can drive it directly.
 
 #include "iec104_class.h"
 
@@ -63,9 +65,10 @@ public:
   bool isEmpty() const { return pending.isEmpty(); }
 
 private:
-  static quint64 key(unsigned ca, unsigned address) {
-    return (quint64(ca) << 32) | address;
+  static quint64 key(unsigned type, unsigned ca, unsigned address) {
+    return (quint64(type & 0xFF) << 48) | (quint64(ca & 0xFFFF) << 32) | address;
   }
+  static quint64 key(const iec_obj& o) { return key(o.type, o.ca, o.address); }
   Command* find(const iec_obj& obj, qint64 nowMs);
 
   qint64 timeoutMs;

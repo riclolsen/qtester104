@@ -10,6 +10,7 @@
 
 #include <QApplication>
 #include <cstdio>
+#include <ctime>
 #include <deque>
 #include <string>
 #include <vector>
@@ -383,12 +384,133 @@ void trackerTests() {
   }
   {
     CommandTracker t(30000);
+    iec_obj ci{};
+    ci.type = iec104_class::C_CI_NA_1;
+    ci.ca = 1;
+    iec_obj cs = ci;
+    cs.type = iec104_class::C_CS_NA_1;
+    check(CommandTracker::tracksResponse(iec104_class::C_RP_NA_1) &&
+              CommandTracker::tracksResponse(iec104_class::C_TS_TA_1),
+          "station commands are tracked");
+    check(t.begin(ci, false, false, 0) && t.begin(cs, false, false, 0),
+          "station commands of different types outstanding together");
+    check(!t.begin(ci, false, false, 10), "second counter interrogation refused while pending");
+    check(t.onResponse(reply(cs, iec104_class::ACTCONFIRM), 20, &m) == O::Forward &&
+              m.cmd.type == iec104_class::C_CS_NA_1,
+          "clock sync confirmation matched");
+  }
+  {
+    CommandTracker t(30000);
     t.begin(a, true, false, 0);
     iec_obj other = a;
     other.type = iec104_class::C_DC_NA_1;
     check(!t.cancel(other, 10, &m), "cancel needs the same type");
     check(t.cancel(a, 10, &m) && m.fromI104M && t.isEmpty(), "command not sent is cancelled");
   }
+}
+
+// true when a log message containing text was pushed (drains the log)
+bool logged(FakeLink& l, const char* text) {
+  bool found = false;
+  while (l.mLog.haveMsg())
+    if (l.mLog.pullMsg().find(text) != std::string::npos)
+      found = true;
+  return found;
+}
+
+void legacyTypeTests() {
+  FakeLink p;
+  p.startDT();
+  // M_SP_TA_1 (2): SIQ on, CP24Time2a 12.345 s at minute 0, invalid
+  p.feed(iframe(0, {2, 1, 3, 0, 1, 0, 10, 0, 0, 0x01, 0x39, 0x30, 0x80}));
+  check(p.data.size() == 1 && p.data[0].type == 2 && p.data[0].address == 10 &&
+            p.data[0].sp == 1 && p.data[0].timetag.msec == 12345 &&
+            p.data[0].timetag.min == 0 && p.data[0].timetag.iv == 1,
+        "M_SP_TA_1 decoded with its own type and time tag");
+  std::time_t now = std::time(nullptr);
+  std::tm local{};
+#ifdef _WIN32
+  localtime_s(&local, &now);
+#else
+  localtime_r(&now, &local);
+#endif
+  check(p.data[0].timetag.year == unsigned(local.tm_year % 100),
+        "CP24Time2a completed with the local date");
+
+  // M_ME_TB_1 (12), sequence of two scaled values from address 20
+  p.feed(iframe(2, {12, 0x82, 3, 0, 1, 0, 20, 0, 0,
+                    0xE8, 0x03, 0x00, 0x00, 0x00, 0x05,
+                    0x18, 0xFC, 0x40, 0x00, 0x00, 0x05}));
+  check(p.data.size() == 3 && p.data[1].address == 20 && p.data[1].value == 1000 &&
+            p.data[2].address == 21 && p.data[2].value == -1000 && p.data[2].nt == 1 &&
+            p.data[2].timetag.min == 5 && p.data[2].type == 12,
+        "M_ME_TB_1 sequence decoded");
+
+  // M_EP_TA_1 (17): SEP, CP16 elapsed time 300 ms, CP24 time
+  p.feed(iframe(4, {17, 1, 3, 0, 1, 0, 30, 0, 0, 0x02, 0x2C, 0x01, 0x00, 0x00, 0x07}));
+  check(p.data.size() == 4 && p.data[3].type == 17 && p.data[3].elapsed_time.milliseconds == 300 &&
+            p.data[3].timetag.min == 7,
+        "M_EP_TA_1 decoded");
+
+  p.feed(iframe(6, {2, 2, 3, 0, 1, 0, 10, 0, 0, 0x01, 0x39, 0x30, 0x80})); // 2 declared, 1 sent
+  check(p.data.size() == 4 && p.disconnects == 0, "short CP24 ASDU ignored");
+}
+
+void stationCommandTests() {
+  FakeLink p;
+  p.startDT();
+  p.mLog.activateLog();
+
+  p.feed(iframe(0, {70, 1, 4, 0, 1, 0, 0, 0, 0, 0x82}));
+  check(logged(p, "COI 2 (REMOTE RESET), AFTER A CHANGE OF LOCAL PARAMETERS"),
+        "end of initialization cause decoded");
+
+  p.feed(iframe(2, {105, 1, 7, 0, 1, 0, 0, 0, 0, 1}));
+  check(p.responses.size() == 1 && p.responses[0].type == 105 && p.responses[0].value == 1 &&
+            p.responses[0].cause == 7 && p.responses[0].address == 0,
+        "reset process confirmation delivered");
+
+  p.feed(iframe(4, {101, 1, 7, 0, 1, 0, 0, 0, 0, 0x45})); // FRZ 1, RQT 5
+  check(p.responses.size() == 2 && p.responses[1].type == 101 && p.responses[1].value == 5 &&
+            p.responses[1].frz == 1,
+        "counter interrogation confirmation delivered");
+
+  p.feed(iframe(6, {103, 1, 7, 0, 1, 0, 0, 0, 0, 0xd2, 0x04, 5, 6, 7, 8, 26}));
+  check(p.responses.size() == 3 && p.responses[2].type == 103 &&
+            p.responses[2].timetag.msec == 1234 && p.responses[2].timetag.year == 26,
+        "clock sync confirmation delivered");
+
+  p.feed(iframe(8, {107, 1, 7, 0, 1, 0, 0, 0, 0, 0x34, 0x12, 0xd2, 0x04, 5, 6, 7, 8, 26}));
+  check(p.responses.size() == 4 && p.responses[3].type == 107 && p.responses[3].value == 0x1234,
+        "test command confirmation delivered with its TSC");
+
+  p.feed(iframe(10, {104, 1, 7, 0, 1, 0, 0, 0, 0, 0xAA, 0x55}));
+  check(p.responses.size() == 5 && p.responses[4].type == 104 && p.responses[4].value == 0x55AA,
+        "IEC-101 test command confirmation delivered");
+
+  p.feed(iframe(12, {106, 1, 7, 0, 1, 0, 0, 0, 0, 0x10, 0x27}));
+  check(p.responses.size() == 6 && p.responses[5].type == 106 && p.responses[5].value == 10000,
+        "delay acquisition confirmation delivered");
+
+  // test command activation from the slave: confirmation mirrors TSC and time
+  p.out.clear();
+  p.feed(iframe(14, {107, 1, 6, 0, 1, 0, 0, 0, 0, 0x78, 0x56, 0xd2, 0x04, 5, 6, 7, 8, 26}));
+  check(p.responses.size() == 6 && !p.out.empty() && p.out[0].size() == 24 &&
+            p.out[0][8] == 7 && p.out[0][15] == 0x78 && p.out[0][16] == 0x56 &&
+            p.out[0][17] == 0xd2 && p.out[0][23] == 26,
+        "test command activation confirmed with its own TSC and time");
+
+  FakeLink s;
+  s.startDT();
+  iec_obj ts{};
+  ts.type = iec104_class::C_TS_NA_1;
+  check(s.sendCommand(&ts) && s.out.size() == 1 && s.out[0].size() == 17 &&
+            s.out[0][6] == 104 && s.out[0][15] == 0xAA && s.out[0][16] == 0x55,
+        "C_TS_NA_1 sent with the 0x55AA pattern");
+  iec_obj cd{};
+  cd.type = iec104_class::C_CD_NA_1;
+  check(s.sendCommand(&cd) && s.out.size() == 2 && s.out[1].size() == 17 && s.out[1][6] == 106,
+        "C_CD_NA_1 sent");
 }
 
 void logTests() {
@@ -452,6 +574,8 @@ int main(int argc, char** argv) {
   windowTests();
   testFrameTests();
   trackerTests();
+  legacyTypeTests();
+  stationCommandTests();
   logTests();
   workerTests();
   std::printf("%d failure(s)\n", failures);

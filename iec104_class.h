@@ -109,6 +109,19 @@ public:
   static const unsigned int M_ME_NB_1 = 11; // scaled value
   static const unsigned int M_ME_NC_1 = 13; // floating point
   static const unsigned int M_IT_NA_1 = 15; // integrated totals
+  // IEC 60870-5-101 types with a CP24Time2a time tag (minutes and ms only);
+  // not allowed in IEC-104, decoded for testing non-conforming devices
+  static const unsigned int M_SP_TA_1 = 2;  // single-point with CP24 time
+  static const unsigned int M_DP_TA_1 = 4;  // double-point with CP24 time
+  static const unsigned int M_ST_TA_1 = 6;  // step position with CP24 time
+  static const unsigned int M_BO_TA_1 = 8;  // bitstring with CP24 time
+  static const unsigned int M_ME_TA_1 = 10; // normalized with CP24 time
+  static const unsigned int M_ME_TB_1 = 12; // scaled with CP24 time
+  static const unsigned int M_ME_TC_1 = 14; // floating point with CP24 time
+  static const unsigned int M_IT_TA_1 = 16; // integrated totals with CP24 time
+  static const unsigned int M_EP_TA_1 = 17; // protection event with CP24 time
+  static const unsigned int M_EP_TB_1 = 18; // packed protection start events, CP24
+  static const unsigned int M_EP_TC_1 = 19; // packed protection output circuit, CP24
   static const unsigned int M_PS_NA_1 =
       20; // packed single point information with status change detection
   static const unsigned int M_ME_ND_1 =
@@ -158,7 +171,11 @@ public:
   static const unsigned int C_CI_NA_1 = 101; // counter interrogation
   static const unsigned int C_RD_NA_1 = 102; // read command
   static const unsigned int C_CS_NA_1 = 103; // clock synchronization command
+  // IEC 60870-5-101 test command without time tag (fixed pattern 0x55AA)
+  // and delay acquisition command; not in IEC-104, sent for testing
+  static const unsigned int C_TS_NA_1 = 104;
   static const unsigned int C_RP_NA_1 = 105; // reset process command
+  static const unsigned int C_CD_NA_1 = 106;
   static const unsigned int C_TS_TA_1 =
       107; // test command with time tag CP56Time2a
   static const unsigned int P_ME_NA_1 =
@@ -178,6 +195,14 @@ public:
   static const unsigned int ACTCONFIRM = 7;
   static const unsigned int DEACTIVATION = 8;
   static const unsigned int ACTTERM = 10;
+  static const unsigned int UNKNOWN_TYPE = 44;
+  static const unsigned int UNKNOWN_CAUSE = 45;
+  static const unsigned int UNKNOWN_CA = 46;
+  static const unsigned int UNKNOWN_IOA = 47;
+
+  // CP56Time2a type decoded in place of a CP24Time2a (IEC-101) monitored
+  // type, with the same information element; 0 = not a CP24Time2a type
+  static unsigned cp56Equivalent(unsigned type);
 
   static const unsigned int SUPERVISORY = 0x01;
   static const unsigned int STARTDTACT = 0x07;
@@ -232,7 +257,11 @@ public:
 private:
   unsigned short VS;      // sender packet control counter
   unsigned short VR;      // receiver packet control counter
-  void confTestCommand(); // test command activation confirmation
+  // test command activation confirmation (mirrors the activation)
+  void confTestCommand(uint16_t tsc, const cp56time2a& time, uint16_t ca);
+  // hands decoded monitoring data to dataIndicationBatch()
+  void deliverData(QVector<iec_obj>& objects);
+  uint8_t deliverType = 0; // type delivered in place of the decoded one (CP24)
   void sendStartDTACT();  // send STARTDTACT
   int tout_startdtact;    // timeout control
   void sendSupervisory(); // send supervisory window control frame

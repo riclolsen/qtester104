@@ -694,10 +694,12 @@ void MainWindow::on_pbSendCommandsButton_clicked() {
       obj.address = 0;
       obj.value = ui->leCmdValue->text().toDouble();
     } else
-      // test command parameters if not sync command or test command (that don't
-      // have parameters)
+      // other commands need an object address and a value; clock sync,
+      // test and delay acquisition commands take neither
       if (obj.type != iec104_class::C_CS_NA_1 &&
-          obj.type != iec104_class::C_TS_TA_1) {
+          obj.type != iec104_class::C_TS_TA_1 &&
+          obj.type != iec104_class::C_TS_NA_1 &&
+          obj.type != iec104_class::C_CD_NA_1) {
         if (ui->leCmdValue->text().trimmed() == "") return;
         unsigned parsedAddr = 0;
         if (!readCommandAddress(&parsedAddr)) return;
@@ -743,6 +745,21 @@ void MainWindow::on_pbSendCommandsButton_clicked() {
   case iec104_class::C_SE_TC_1:
     obj.value = ui->leCmdValue->text().toDouble();
     break;
+  case iec104_class::C_BO_NA_1:
+  case iec104_class::C_BO_TA_1: {
+    // 32 bit string: decimal or 0x hexadecimal
+    bool ok = false;
+    const uint value = ui->leCmdValue->text().trimmed().toUInt(&ok, 0);
+    if (!ok) {
+      i104->mLog.pushMsg("     INVALID BITSTRING VALUE (DECIMAL OR 0x HEX, 32 BITS), NOT SENT");
+      return;
+    }
+    obj.value = value;
+    break;
+  }
+  case iec104_class::C_TS_NA_1:
+  case iec104_class::C_CD_NA_1:
+    break; // contents set by the protocol engine
   case iec104_class::C_CS_NA_1:
     obj.timetag.year = static_cast<uint8_t>(current.date().year() % 100);
     obj.timetag.month = static_cast<uint8_t>(current.date().month());
@@ -852,8 +869,17 @@ void MainWindow::processDataIndication(const QVector<iec_obj>& objects) {
     stopCommandTimerIfIdle();
   }
 
-  // forward to OSHMI right away, independent of the (throttled) table display
-  I104M_processPoints(objects.constData(), static_cast<unsigned>(objects.size()));
+  // forward to OSHMI right away, independent of the (throttled) table display;
+  // IEC-101 CP24Time2a types go as their CP56Time2a equivalent (same fields,
+  // the time tag completed by the decoder)
+  if (const unsigned cp56 = iec104_class::cp56Equivalent(objects.first().type)) {
+    QVector<iec_obj> asCP56 = objects;
+    for (iec_obj& o : asCP56)
+      o.type = static_cast<uint8_t>(cp56);
+    I104M_processPoints(asCP56.constData(), static_cast<unsigned>(asCP56.size()));
+  } else {
+    I104M_processPoints(objects.constData(), static_cast<unsigned>(objects.size()));
+  }
 
   if (!ui->cbPointMap->isChecked()) {
     return;
@@ -1232,10 +1258,9 @@ void MainWindow::slot_commandActRespIndication(const iec_obj& obj) {
   const unsigned kpa_idx = obj.kpa > 4 ? 5 : obj.kpa;
   const unsigned qpa_idx = obj.qpa > 4 ? 5 : obj.qpa;
 
-  if (obj.address == 0)
-    return;
-
-  if (ui->cbPointMap->isChecked()) {
+  // station commands (counter interrogation, clock sync, reset process,
+  // test) answer at object address 0: tracked, but not shown in the map
+  if (obj.address != 0 && ui->cbPointMap->isChecked()) {
     PointRow& row = pointRowFor(obj.ca, obj.address);
     row.count++;
 
@@ -1250,6 +1275,7 @@ void MainWindow::slot_commandActRespIndication(const iec_obj& obj) {
     QDateTime current = QDateTime::currentDateTime();
     sprintf(buftt, "Local: %s",
             current.toString("yyyy/MM/dd hh:mm:ss.zzz").toStdString().c_str());
+    sprintf(buf, "%s", pnmsg[obj.pn]); // types without other flags
     switch (obj.type) {
     case iec104_class::C_SC_TA_1:
       fmtCP56Time(buftt, &obj.timetag);
@@ -1349,6 +1375,11 @@ void MainWindow::slot_commandActRespIndication(const iec_obj& obj) {
   case CommandTracker::Outcome::Forward:
     break;
   }
+
+  // OSHMI only issues commands to objects: station command answers are
+  // logged, not forwarded
+  if (obj.address == 0 && !sent.fromI104M)
+    return;
 
   if (obj.pn == iec104_class::NEGATIVE) {
     I104M_Loga("T<-- I104M: COMMAND REJECTED BY IEC104 SLAVE");

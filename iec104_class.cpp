@@ -34,6 +34,8 @@
 #include <string>
 #include <sstream>
 #include <chrono>
+#include <algorithm>
+#include <vector>
 
 #include "iec104_class.h"
 
@@ -61,6 +63,64 @@ static int stepValue(unsigned mv) {
 // CP56Time2a day of week is 1=Monday..7=Sunday, tm_wday is 0=Sunday..6
 static uint8_t cp56WeekDay(const tm* t) {
   return static_cast<uint8_t>(t->tm_wday == 0 ? 7 : t->tm_wday);
+}
+
+// CP24Time2a (milliseconds, minute and IV) completed to a CP56Time2a with
+// the hour and date of the local clock; a minute later than the current one
+// belongs to the previous hour
+static cp56time2a completeCP24(uint16_t msec, uint8_t minuteByte) {
+  int nowMs = 0;
+  const tm now = localNow(&nowMs);
+  const int minute = minuteByte & 0x3F;
+  tm t = now;
+  t.tm_sec = 0;
+  t.tm_min = minute;
+  if (minute > now.tm_min)
+    t.tm_hour -= 1;
+  t.tm_isdst = -1;
+  const time_t tt = mktime(&t);
+  tm day{};
+#ifdef _WIN32
+  localtime_s(&day, &tt);
+#else
+  localtime_r(&tt, &day);
+#endif
+  cp56time2a c{};
+  c.msec = msec;
+  c.min = static_cast<uint8_t>(minute);
+  c.res1 = (minuteByte >> 6) & 1;
+  c.iv = (minuteByte >> 7) & 1;
+  c.hour = static_cast<uint8_t>(day.tm_hour);
+  c.su = day.tm_isdst > 0 ? 1 : 0;
+  c.mday = static_cast<uint8_t>(day.tm_mday);
+  c.wday = cp56WeekDay(&day);
+  c.month = static_cast<uint8_t>(day.tm_mon + 1);
+  c.year = static_cast<uint8_t>(day.tm_year % 100);
+  return c;
+}
+
+// "ACTIVATION CONFIRMATION POSITIVE " and the like, for response logs
+static std::string responseKind(unsigned cause, unsigned pn) {
+  std::string s;
+  switch (cause) {
+    case iec104_class::ACTIVATION: s = "ACTIVATION "; break;
+    case iec104_class::ACTCONFIRM: s = "ACTIVATION CONFIRMATION "; break;
+    case iec104_class::ACTTERM: s = "ACTIVATION TERMINATION "; break;
+    case iec104_class::UNKNOWN_TYPE: s = "UNKNOWN TYPE "; break;
+    case iec104_class::UNKNOWN_CAUSE: s = "UNKNOWN CAUSE "; break;
+    case iec104_class::UNKNOWN_CA: s = "UNKNOWN COMMON ADDRESS "; break;
+    case iec104_class::UNKNOWN_IOA: s = "UNKNOWN OBJECT ADDRESS "; break;
+    default: s = "CAUSE " + std::to_string(cause) + " "; break;
+  }
+  return s + (pn == iec104_class::POSITIVE ? "POSITIVE " : "NEGATIVE ");
+}
+
+static std::string cp56Str(const cp56time2a& t) {
+  char buf[64];
+  snprintf(buf, sizeof(buf), "%02u/%02u/%02u %02u:%02u:%02u.%03u%s", unsigned(t.year),
+           unsigned(t.month), unsigned(t.mday), unsigned(t.hour), unsigned(t.min),
+           unsigned(t.msec / 1000), unsigned(t.msec % 1000), t.iv ? " iv" : "");
+  return buf;
 }
 
 using namespace std;
@@ -136,6 +196,7 @@ iec104_class::iec104_class() {
   mapTiStr[124] = "F_FA_NA_1";
   mapTiStr[125] = "F_SG_NA_1";
   mapTiStr[126] = "F_DR_TA_1";
+  mapTiStr[127] = "F_SC_NB_1";
 
   mapCauseStr[0] = "UNUSED";
   mapCauseStr[1] = "CYCLIC";
@@ -491,7 +552,9 @@ void iec104_class::solicitInterrogation(char group) {
   tout_gi = gi_retry_time;
 }
 
-void iec104_class::confTestCommand() {
+// confirms a test command activation from the controlled station, mirroring
+// its test sequence counter and time tag as the standard requires
+void iec104_class::confTestCommand(uint16_t tsc, const cp56time2a& time, uint16_t ca) {
   iec_apdu wapdu;
 
   wapdu.start = START;
@@ -505,27 +568,11 @@ void iec104_class::confTestCommand() {
   wapdu.asduh.t = 0;
   wapdu.asduh.pn = 0;
   wapdu.asduh.oa = masterAddress;
-  wapdu.asduh.ca = slaveAddress;
-  int nowMs = 0;
-  tm agoraTm = localNow(&nowMs);
-  tm* agora = &agoraTm;
-
+  wapdu.asduh.ca = ca;
   wapdu.asdu107.ioa16 = 0;
   wapdu.asdu107.ioa8 = 0;
-  wapdu.asdu107.tsc = 0;
-  wapdu.asdu107.time.year = agora->tm_year % 100;
-  wapdu.asdu107.time.month = static_cast<uint8_t>(agora->tm_mon + 1);
-  wapdu.asdu107.time.mday = static_cast<uint8_t>(agora->tm_mday);
-  wapdu.asdu107.time.hour = static_cast<uint8_t>(agora->tm_hour);
-  wapdu.asdu107.time.min = static_cast<uint8_t>(agora->tm_min);
-  wapdu.asdu107.time.msec = static_cast<uint16_t>(agora->tm_sec * 1000 + nowMs);
-  wapdu.asdu107.time.su = static_cast<uint8_t>(agora->tm_isdst);
-  wapdu.asdu107.time.iv = 0;
-  wapdu.asdu107.time.wday = cp56WeekDay(agora);
-  wapdu.asdu107.time.res1 = 0;
-  wapdu.asdu107.time.res2 = 0;
-  wapdu.asdu107.time.res3 = 0;
-  wapdu.asdu107.time.res4 = 0;
+  wapdu.asdu107.tsc = tsc;
+  wapdu.asdu107.time = time;
 
   sendTCP(reinterpret_cast<char*>(&wapdu), 22 + 2);
   VS += 2;
@@ -690,6 +737,23 @@ void iec104_class::LogPoint(char* buf, int address, double val, char* qualifier,
   }
 }
 
+unsigned iec104_class::cp56Equivalent(unsigned type) {
+  switch (type) {
+    case M_SP_TA_1: return M_SP_TB_1;
+    case M_DP_TA_1: return M_DP_TB_1;
+    case M_ST_TA_1: return M_ST_TB_1;
+    case M_BO_TA_1: return M_BO_TB_1;
+    case M_ME_TA_1: return M_ME_TD_1;
+    case M_ME_TB_1: return M_ME_TE_1;
+    case M_ME_TC_1: return M_ME_TF_1;
+    case M_IT_TA_1: return M_IT_TB_1;
+    case M_EP_TA_1: return M_EP_TD_1;
+    case M_EP_TB_1: return M_EP_TE_1;
+    case M_EP_TC_1: return M_EP_TF_1;
+    default: return 0;
+  }
+}
+
 // size in bytes of the information element of monitored (multi-object) ASDU
 // types, not counting the 3 byte object address; -1 = not a monitored type
 static int infoElementSize(unsigned char type) {
@@ -720,8 +784,9 @@ static int infoElementSize(unsigned char type) {
 }
 
 // size in bytes of the single information object (3 byte object address
-// included) carried by control/command direction ASDU types that this class
-// parses; -1 = no object is read from the apdu for this type
+// included) carried by the single-object ASDU types this class parses
+// (control direction types and end of initialization); -1 = no object is
+// read from the apdu for this type
 static int singleObjectSize(unsigned char type) {
   switch (type) {
     case iec104_class::C_SC_NA_1: return 3 + 1;
@@ -742,12 +807,64 @@ static int singleObjectSize(unsigned char type) {
     case iec104_class::C_RD_NA_1: return 3;
     case iec104_class::C_CS_NA_1: return 3 + 7;
     case iec104_class::C_TS_TA_1: return 3 + 2 + 7;
+    case iec104_class::C_TS_NA_1: return 3 + 2;
+    case iec104_class::C_CD_NA_1: return 3 + 2;
+    case iec104_class::C_RP_NA_1: return 3 + 1;
+    case iec104_class::M_EI_NA_1: return 3 + 1;
     case iec104_class::P_ME_NA_1: return 3 + 3;
     case iec104_class::P_ME_NB_1: return 3 + 3;
     case iec104_class::P_ME_NC_1: return 3 + 5;
     case iec104_class::P_AC_NA_1: return 3 + 1;
     default: return -1;
   }
+}
+
+// rewrites an IEC-101 monitored ASDU with CP24Time2a time tags as its
+// CP56Time2a equivalent (the time tag is the last field of every element),
+// the hour and date taken from the local clock; false when the declared
+// objects don't fit in the received apdu
+static bool expandCP24(const iec_apdu* in, int sz, unsigned cp56type,
+                       std::vector<unsigned char>& out, int* outSz) {
+  const int elem = infoElementSize(static_cast<unsigned char>(cp56type)) - 7;
+  const int num = in->asduh.num;
+  const bool sq = in->asduh.sq;
+  const int available = sz - 12; // after start, length, NS, NR, ASDU header
+  const int needed = sq ? 3 + num * (elem + 3) : num * (3 + elem + 3);
+  if (num == 0 || available < 0 || needed > available)
+    return false;
+
+  const int expanded = 12 + (sq ? 3 + num * (elem + 7) : num * (3 + elem + 7));
+  out.assign(std::max<size_t>(sizeof(iec_apdu), size_t(expanded)), 0);
+  const unsigned char* p = reinterpret_cast<const unsigned char*>(in);
+  unsigned char* q = out.data();
+  memcpy(q, p, 12);
+  q[1] = static_cast<unsigned char>(std::min(expanded - 2, 255));
+  reinterpret_cast<iec_apdu*>(q)->asduh.type = static_cast<uint8_t>(cp56type);
+  p += 12;
+  q += 12;
+  for (int i = 0; i < num; i++) {
+    if (!sq || i == 0) { // object address
+      memcpy(q, p, 3);
+      p += 3;
+      q += 3;
+    }
+    memcpy(q, p, size_t(elem));
+    p += elem;
+    q += elem;
+    const cp56time2a t = completeCP24(static_cast<uint16_t>(p[0] | (p[1] << 8)), p[2]);
+    memcpy(q, &t, sizeof(t));
+    p += 3;
+    q += sizeof(t);
+  }
+  *outSz = expanded;
+  return true;
+}
+
+void iec104_class::deliverData(QVector<iec_obj>& objects) {
+  if (deliverType != 0)
+    for (iec_obj& o : objects)
+      o.type = deliverType; // the type actually received (IEC-101 CP24)
+  dataIndicationBatch(objects);
 }
 
 void iec104_class::parseAPDU(iec_apdu* papdu, int sz, bool accountandrespond) {
@@ -890,11 +1007,31 @@ void iec104_class::parseAPDU(iec_apdu* papdu, int sz, bool accountandrespond) {
     // apdu, avoiding reads beyond the receive buffer on malformed frames
     // (the receive buffer persists across frames, so a short frame would
     // otherwise be parsed with stale bytes from a previous apdu)
+    // IEC-101 types with CP24Time2a time tags: decoded as the CP56Time2a
+    // equivalent type, delivered with the type received
     bool valid_length = true;
+    std::vector<unsigned char> expandedApdu;
+    deliverType = 0;
+    if (const unsigned cp56type = cp56Equivalent(papdu->asduh.type)) {
+      int expandedSz = 0;
+      const uint8_t received = papdu->asduh.type;
+      if (expandCP24(papdu, sz, cp56type, expandedApdu, &expandedSz)) {
+        mLog.pushMsg("     IEC 60870-5-101 TYPE WITH CP24TIME2A (NOT ALLOWED IN IEC-104), "
+                     "HOUR AND DATE TAKEN FROM THE LOCAL CLOCK");
+        papdu = reinterpret_cast<iec_apdu*>(expandedApdu.data());
+        sz = expandedSz;
+        deliverType = received;
+      } else {
+        mLog.pushMsg("R--> ERROR: OBJECT COUNT EXCEEDS APDU SIZE, IGNORING ASDU");
+        valid_length = false;
+      }
+    }
     const int available = sz - 12; // minus start+length+NS+NR and asdu header
     const int objsz = infoElementSize(papdu->asduh.type);
     const int cmdsz = singleObjectSize(papdu->asduh.type);
-    if (available < 0) {
+    if (!valid_length) {
+      // already reported
+    } else if (available < 0) {
       mLog.pushMsg("R--> ERROR: APDU TOO SHORT FOR ASDU HEADER, IGNORING");
       valid_length = false;
     } else if (papdu->asduh.num == 0) {
@@ -902,7 +1039,7 @@ void iec104_class::parseAPDU(iec_apdu* papdu, int sz, bool accountandrespond) {
       valid_length = false;
     } else if (cmdsz > 0 && (papdu->asduh.num != 1 || papdu->asduh.sq)) {
       // command direction types carry exactly one, not sequenced, object
-      mLog.pushMsg("R--> ERROR: COMMAND ASDU MUST HAVE ONE NON-SEQUENCED OBJECT, IGNORING");
+      mLog.pushMsg("R--> ERROR: ASDU OF THIS TYPE MUST HAVE ONE NON-SEQUENCED OBJECT, IGNORING");
       valid_length = false;
     } else if (objsz > 0) {
       const int needed = papdu->asduh.sq
@@ -960,7 +1097,7 @@ void iec104_class::parseAPDU(iec_apdu* papdu, int sz, bool accountandrespond) {
           }
         }
         LogPoint(logpointbuf, -1, 0, nullptr, nullptr);
-        dataIndicationBatch(piecvec);
+        deliverData(piecvec);
       }
       break;
       case M_DP_NA_1: { // 3: DIGITAL DOUBLE
@@ -1005,7 +1142,7 @@ void iec104_class::parseAPDU(iec_apdu* papdu, int sz, bool accountandrespond) {
           }
         }
         LogPoint(logpointbuf, -1, 0, nullptr, nullptr);
-        dataIndicationBatch(piecvec);
+        deliverData(piecvec);
       }
       break;
       case M_ST_NA_1: { // 5: step position
@@ -1050,7 +1187,7 @@ void iec104_class::parseAPDU(iec_apdu* papdu, int sz, bool accountandrespond) {
           }
         }
         LogPoint(logpointbuf, -1, 0, nullptr, nullptr);
-        dataIndicationBatch(piecvec);
+        deliverData(piecvec);
       }
       break;
       case M_ME_NA_1: { // 9: ANALOGIC NORMALIZED
@@ -1094,7 +1231,7 @@ void iec104_class::parseAPDU(iec_apdu* papdu, int sz, bool accountandrespond) {
           }
         }
         LogPoint(logpointbuf, -1, 0, nullptr, nullptr);
-        dataIndicationBatch(piecvec);
+        deliverData(piecvec);
       }
       break;
       case M_ME_ND_1: { // 21: ANALOGIC NORMALIZED WITHOUT QUALITY
@@ -1136,7 +1273,7 @@ void iec104_class::parseAPDU(iec_apdu* papdu, int sz, bool accountandrespond) {
           }
         }
         LogPoint(logpointbuf, -1, 0, nullptr, nullptr);
-        dataIndicationBatch(piecvec);
+        deliverData(piecvec);
       }
       break;      case M_ME_NB_1: { // 11: ANALOGIC CONVERTED
         char logpointbuf[15000];
@@ -1179,7 +1316,7 @@ void iec104_class::parseAPDU(iec_apdu* papdu, int sz, bool accountandrespond) {
           }
         }
         LogPoint(logpointbuf, -1, 0, nullptr, nullptr);
-        dataIndicationBatch(piecvec);
+        deliverData(piecvec);
       }
       break;
       case M_ME_NC_1: { // 13: ANALOGIC FLOATING POINT
@@ -1223,7 +1360,7 @@ void iec104_class::parseAPDU(iec_apdu* papdu, int sz, bool accountandrespond) {
           }
         }
         LogPoint(logpointbuf, -1, 0, nullptr, nullptr);
-        dataIndicationBatch(piecvec);
+        deliverData(piecvec);
       }
       break;
       case M_SP_TB_1: { // 30:  DIGITAL SINGLE WITH LONG TIME TAG
@@ -1268,7 +1405,7 @@ void iec104_class::parseAPDU(iec_apdu* papdu, int sz, bool accountandrespond) {
           }
         }
         LogPoint(logpointbuf, -1, 0, nullptr, nullptr);
-        dataIndicationBatch(piecvec);
+        deliverData(piecvec);
       }
       break;
       case M_DP_TB_1: { // 31: DIGITAL DOUBLE WITH LONG TIME TAG
@@ -1314,7 +1451,7 @@ void iec104_class::parseAPDU(iec_apdu* papdu, int sz, bool accountandrespond) {
           }
         }
         LogPoint(logpointbuf, -1, 0, nullptr, nullptr);
-        dataIndicationBatch(piecvec);
+        deliverData(piecvec);
       }
       break;
       case M_ST_TB_1: { // 32: TAP WITH TIME TAG
@@ -1360,7 +1497,7 @@ void iec104_class::parseAPDU(iec_apdu* papdu, int sz, bool accountandrespond) {
           }
         }
         LogPoint(logpointbuf, -1, 0, nullptr, nullptr);
-        dataIndicationBatch(piecvec);
+        deliverData(piecvec);
       }
       break;
       case M_PS_NA_1: { // Packed single point information with status change detection
@@ -1440,7 +1577,7 @@ void iec104_class::parseAPDU(iec_apdu* papdu, int sz, bool accountandrespond) {
           }
         }
         LogPoint(logpointbuf, -1, 0, nullptr, nullptr);
-        dataIndicationBatch(piecvec);
+        deliverData(piecvec);
       }
       break;
       case M_BO_NA_1: { // 7 bitstring
@@ -1519,7 +1656,7 @@ void iec104_class::parseAPDU(iec_apdu* papdu, int sz, bool accountandrespond) {
           }
         }
         LogPoint(logpointbuf, -1, 0, nullptr, nullptr);
-        dataIndicationBatch(piecvec);
+        deliverData(piecvec);
       }
       break;
       case M_BO_TB_1: { // 33 bitstring with time tag
@@ -1599,7 +1736,7 @@ void iec104_class::parseAPDU(iec_apdu* papdu, int sz, bool accountandrespond) {
           }
         }
         LogPoint(logpointbuf, -1, 0, nullptr, nullptr);
-        dataIndicationBatch(piecvec);
+        deliverData(piecvec);
       }
       break;
       case M_ME_TD_1: { //34 MEASURED VALUE, NORMALIZED WITH TIME TAG
@@ -1651,7 +1788,7 @@ void iec104_class::parseAPDU(iec_apdu* papdu, int sz, bool accountandrespond) {
           }
         }
         LogPoint(logpointbuf, -1, 0, nullptr, nullptr);
-        dataIndicationBatch(piecvec);
+        deliverData(piecvec);
       }
       break;
       case M_ME_TE_1: { //35 MEASURED VALUE, SCALED WITH TIME TAG
@@ -1703,7 +1840,7 @@ void iec104_class::parseAPDU(iec_apdu* papdu, int sz, bool accountandrespond) {
           }
         }
         LogPoint(logpointbuf, -1, 0, nullptr, nullptr);
-        dataIndicationBatch(piecvec);
+        deliverData(piecvec);
       }
       break;
       case M_ME_TF_1: { // 36 MEASURED VALUE, FLOATING POINT WITH TIME TAG
@@ -1755,7 +1892,7 @@ void iec104_class::parseAPDU(iec_apdu* papdu, int sz, bool accountandrespond) {
           }
         }
         LogPoint(logpointbuf, -1, 0, nullptr, nullptr);
-        dataIndicationBatch(piecvec);
+        deliverData(piecvec);
       }
       break;
       case M_IT_NA_1: { // 15 = integrated totals without time tag
@@ -1799,7 +1936,7 @@ void iec104_class::parseAPDU(iec_apdu* papdu, int sz, bool accountandrespond) {
           }
         }
         LogPoint(logpointbuf, -1, 0, nullptr, nullptr);
-        dataIndicationBatch(piecvec);
+        deliverData(piecvec);
       }
       break;
       case M_IT_TB_1: { // 37 = integrated totals with time tag
@@ -1844,7 +1981,7 @@ void iec104_class::parseAPDU(iec_apdu* papdu, int sz, bool accountandrespond) {
           }
         }
         LogPoint(logpointbuf, -1, 0, nullptr, nullptr);
-        dataIndicationBatch(piecvec);
+        deliverData(piecvec);
       }
       break;
       case M_EP_TD_1: { // 38 = Event of protection equipment with CP56Time2a time tag
@@ -1898,7 +2035,7 @@ void iec104_class::parseAPDU(iec_apdu* papdu, int sz, bool accountandrespond) {
           }
         }
         LogPoint(logpointbuf, -1, 0, nullptr, nullptr);
-        dataIndicationBatch(piecvec);
+        deliverData(piecvec);
       }
       break;
       case M_EP_TE_1: { // 39 = Packed start events of protection equipment with CP56Time2a time tag
@@ -1958,7 +2095,7 @@ void iec104_class::parseAPDU(iec_apdu* papdu, int sz, bool accountandrespond) {
           }
         }
         LogPoint(logpointbuf, -1, 0, nullptr, nullptr);
-        dataIndicationBatch(piecvec);
+        deliverData(piecvec);
       }
       break;
       case M_EP_TF_1: { // 40 = Packed output circuit information of protection equipment with CP56Time2a time tag
@@ -2016,7 +2153,7 @@ void iec104_class::parseAPDU(iec_apdu* papdu, int sz, bool accountandrespond) {
           }
         }
         LogPoint(logpointbuf, -1, 0, nullptr, nullptr);
-        dataIndicationBatch(piecvec);
+        deliverData(piecvec);
       }
       break;
       case C_SC_NA_1: { // SINGLE COMMAND
@@ -2548,9 +2685,19 @@ void iec104_class::parseAPDU(iec_apdu* papdu, int sz, bool accountandrespond) {
         commandActRespIndication(&iobj);
       }
       break;
-      case M_EI_NA_1: //70
-        mLog.pushMsg("R--> END OF INITIALIZATION");
-        break;
+      case M_EI_NA_1: { // 70: END OF INITIALIZATION
+        // COI: bits 0-6 cause of initialization, bit 7 after a change of
+        // local parameters
+        static const char* coiStr[] = {"LOCAL POWER ON", "LOCAL MANUAL RESET", "REMOTE RESET"};
+        const uint8_t coi = papdu->dados[3];
+        const unsigned cause = coi & 0x7F;
+        oss.str("");
+        oss << "R--> END OF INITIALIZATION, COI " << cause << " ("
+            << (cause < 3 ? coiStr[cause] : (cause < 32 ? "RESERVED" : "PRIVATE")) << ")"
+            << ((coi & 0x80) ? ", AFTER A CHANGE OF LOCAL PARAMETERS" : "");
+        mLog.pushMsg(oss.str().c_str());
+      }
+      break;
       case INTERROGATION: // GI
         tout_gi = gi_period; // restart count to next GI
         if (papdu->asduh.cause == ACTCONFIRM) {
@@ -2568,23 +2715,69 @@ void iec104_class::parseAPDU(iec_apdu* papdu, int sz, bool accountandrespond) {
         } else
           mLog.pushMsg("     INTERROGATION");
         break;
-      case C_TS_TA_1: { // 107
-        iec_type107* pobj;
-        pobj = (iec_type107*)papdu->dados;
-
+      case C_TS_TA_1: { // 107: TEST COMMAND WITH TIME TAG
+        const iec_type107* pobj = &papdu->asdu107;
         if (mLog.isLogging()) {
           oss.str("");
-          oss << "     TEST COMMAND COM TAG "
-              << " TSC " << unsigned(pobj->tsc)
-              << unsigned(pobj->time.year) << "year " << unsigned(pobj->time.month) << "month " << unsigned(pobj->time.mday) << "day "
-              << unsigned(pobj->time.hour) << "hour " << unsigned(pobj->time.min) << "min " << unsigned(pobj->time.msec / 1000) << "sec "
-              << unsigned(pobj->time.msec % 1000) << "msec";
+          oss << "     " << responseKind(papdu->asduh.cause, papdu->asduh.pn)
+              << "TEST COMMAND WITH TIME TAG, TSC " << unsigned(pobj->tsc) << " "
+              << cp56Str(pobj->time);
           mLog.pushMsg(oss.str().c_str());
         }
 
         if (papdu->asduh.cause == ACTIVATION) {
-          confTestCommand();
+          // the controlled station tests us: mirror its counter and time
+          confTestCommand(pobj->tsc, pobj->time, papdu->asduh.ca);
+        } else {
+          iec_obj iobj = {};
+          iobj.address = pobj->ioa16 + (unsigned(pobj->ioa8) << 16);
+          iobj.ca = papdu->asduh.ca;
+          iobj.cause = papdu->asduh.cause;
+          iobj.pn = papdu->asduh.pn;
+          iobj.test = papdu->asduh.t;
+          iobj.type = papdu->asduh.type;
+          iobj.value = pobj->tsc;
+          iobj.timetag = pobj->time;
+          commandActRespIndication(&iobj);
         }
+      }
+      break;
+      case C_TS_NA_1:   // 104: TEST COMMAND (IEC-101)
+      case C_CD_NA_1:   // 106: DELAY ACQUISITION COMMAND (IEC-101)
+      case C_RP_NA_1: { // 105: RESET PROCESS COMMAND
+        const unsigned char* d = papdu->dados;
+        iec_obj iobj = {};
+        iobj.address = d[0] + (unsigned(d[1]) << 8) + (unsigned(d[2]) << 16);
+        iobj.ca = papdu->asduh.ca;
+        iobj.cause = papdu->asduh.cause;
+        iobj.pn = papdu->asduh.pn;
+        iobj.test = papdu->asduh.t;
+        iobj.type = papdu->asduh.type;
+        oss.str("");
+        oss << "     " << responseKind(papdu->asduh.cause, papdu->asduh.pn);
+        if (papdu->asduh.type == C_RP_NA_1) {
+          // QRP: 1 = general reset, 2 = reset of the event buffer
+          iobj.value = d[3];
+          oss << "RESET PROCESS COMMAND, QRP " << unsigned(d[3])
+              << (d[3] == 1 ? " (GENERAL RESET)" : d[3] == 2 ? " (RESET EVENT BUFFER)" : "");
+        } else if (papdu->asduh.type == C_TS_NA_1) {
+          const unsigned fbp = d[3] + (unsigned(d[4]) << 8);
+          iobj.value = fbp;
+          char hex[8];
+          snprintf(hex, sizeof(hex), "%04X", fbp);
+          oss << "TEST COMMAND (IEC-101), FBP 0x" << hex
+              << (fbp == 0x55AA ? "" : " (NOT THE 0x55AA PATTERN)");
+        } else {
+          const unsigned ms = d[3] + (unsigned(d[4]) << 8);
+          iobj.value = ms;
+          iobj.elapsed_time.milliseconds = static_cast<uint16_t>(ms);
+          oss << "DELAY ACQUISITION COMMAND (IEC-101), CP16TIME2A " << ms << " MS";
+        }
+        if (iobj.address != 0)
+          oss << ", ADDRESS " << iobj.address << " (SHOULD BE 0)";
+        mLog.pushMsg(oss.str().c_str());
+        if (papdu->asduh.cause != ACTIVATION)
+          commandActRespIndication(&iobj);
       }
       break;
       case C_RD_NA_1: { // READ COMMAND
@@ -2619,32 +2812,46 @@ void iec104_class::parseAPDU(iec_apdu* papdu, int sz, bool accountandrespond) {
         commandActRespIndication(&iobj);
       }
       break;
-      case C_CI_NA_1: { // 101
-        iec_type101* pobj;
-        pobj = (iec_type101*)&papdu->asdu101;
+      case C_CI_NA_1: { // 101: COUNTER INTERROGATION COMMAND
+        const iec_type101* pobj = &papdu->asdu101;
         if (mLog.isLogging()) {
           oss.str("");
-          oss << "     COUNTER INTERROGATION COMMAND, ADDRESS "
-              << (unsigned(papdu->asdu101.ioa16) + (unsigned(papdu->asdu101.ioa8) << 16))
-              << " FRZ "
-              << pobj->frz
-              << " RQT "
-              << int(pobj->rqt);
+          oss << "     " << responseKind(papdu->asduh.cause, papdu->asduh.pn)
+              << "COUNTER INTERROGATION COMMAND, ADDRESS "
+              << (unsigned(pobj->ioa16) + (unsigned(pobj->ioa8) << 16))
+              << " FRZ " << unsigned(pobj->frz)
+              << " RQT " << unsigned(pobj->rqt);
           mLog.pushMsg(oss.str().c_str());
         }
+        iec_obj iobj = {};
+        iobj.address = pobj->ioa16 + (unsigned(pobj->ioa8) << 16);
+        iobj.ca = papdu->asduh.ca;
+        iobj.cause = papdu->asduh.cause;
+        iobj.pn = papdu->asduh.pn;
+        iobj.test = papdu->asduh.t;
+        iobj.type = papdu->asduh.type;
+        iobj.value = pobj->rqt;
+        iobj.frz = pobj->frz;
+        commandActRespIndication(&iobj);
       }
       break;
-      case C_CS_NA_1: { // 103
-        iec_type103* pobj;
-        pobj = (iec_type103*)&papdu->asdu103;
+      case C_CS_NA_1: { // 103: CLOCK SYNCHRONIZATION COMMAND
+        const iec_type103* pobj = &papdu->asdu103;
         if (mLog.isLogging()) {
           oss.str("");
-          oss << "     CLOCK SYNC COMMAND "
-              << unsigned(pobj->time.year) << "year " << unsigned(pobj->time.month) << "month " << unsigned(pobj->time.mday) << "day "
-              << unsigned(pobj->time.hour) << "hour " << unsigned(pobj->time.min) << "min " << unsigned(pobj->time.msec / 1000) << "sec "
-              << unsigned(pobj->time.msec % 1000) << "msec";
+          oss << "     " << responseKind(papdu->asduh.cause, papdu->asduh.pn)
+              << "CLOCK SYNC COMMAND " << cp56Str(pobj->time);
           mLog.pushMsg(oss.str().c_str());
         }
+        iec_obj iobj = {};
+        iobj.address = pobj->ioa16 + (unsigned(pobj->ioa8) << 16);
+        iobj.ca = papdu->asduh.ca;
+        iobj.cause = papdu->asduh.cause;
+        iobj.pn = papdu->asduh.pn;
+        iobj.test = papdu->asduh.t;
+        iobj.type = papdu->asduh.type;
+        iobj.timetag = pobj->time;
+        commandActRespIndication(&iobj);
       }
       break;
       case P_ME_NA_1: { // Parameter of measured value, normalized value
@@ -3438,9 +3645,48 @@ bool iec104_class::sendCommand(iec_obj* obj) {
       oss.str("");
       oss << "     RESET PROCESS COMMAND"
           << " QRP "
-          << unsigned(apducmd.dados[3]);
+          << unsigned(apducmd.dados[3])
+          << " CA " << obj->ca;
       mLog.pushMsg(oss.str().c_str());
       break;
+    case C_TS_NA_1:   // IEC-101 test command: fixed test pattern 0x55AA
+    case C_CD_NA_1: { // IEC-101 delay acquisition: sending time, CP16Time2a
+      // not part of the IEC-104 companion standard: sent to test how the
+      // controlled station rejects them (or handles them, if it supports them)
+      const bool test = (obj->type == C_TS_NA_1);
+      const uint16_t v = test ? uint16_t(0x55AA)
+                              : static_cast<uint16_t>(agora->tm_sec * 1000 + nowMs);
+      apducmd.start = START;
+      apducmd.length = sizeof(apducmd.NS) + sizeof(apducmd.NR) + sizeof(apducmd.asduh) + 5; // IOA + 2
+      apducmd.NS = VS;
+      apducmd.NR = VR;
+      apducmd.asduh.type = obj->type;
+      apducmd.asduh.num = 1;
+      apducmd.asduh.sq = 0;
+      apducmd.asduh.cause = obj->cause;
+      apducmd.asduh.t = 0;
+      apducmd.asduh.pn = 0;
+      apducmd.asduh.oa = masterAddress;
+      apducmd.asduh.ca = obj->ca;
+      apducmd.dados[0] = 0; // IOA = 0
+      apducmd.dados[1] = 0;
+      apducmd.dados[2] = 0;
+      apducmd.dados[3] = static_cast<unsigned char>(v & 0xFF);
+      apducmd.dados[4] = static_cast<unsigned char>(v >> 8);
+      sendTCP(reinterpret_cast<char*>(&apducmd), apducmd.length + sizeof(apducmd.start) + sizeof(apducmd.length));
+      VS += 2;
+      startAckTimer();
+
+      oss.str("");
+      if (test)
+        oss << "     TEST COMMAND (IEC-101 C_TS_NA_1, NOT IN IEC-104) FBP 0x55AA";
+      else
+        oss << "     DELAY ACQUISITION COMMAND (IEC-101 C_CD_NA_1, NOT IN IEC-104) "
+            << v << " MS";
+      oss << " CA " << obj->ca;
+      mLog.pushMsg(oss.str().c_str());
+    }
+    break;
     case C_TS_TA_1: // test command with time tag
       apducmd.start = START;
       apducmd.length = sizeof(apducmd.NS) + sizeof(apducmd.NR) + sizeof(apducmd.asduh) + sizeof(apducmd.asdu107);

@@ -5,7 +5,7 @@ namespace {
 // IEC 60870-5-101 causes 44-47: the slave refuses an ASDU addressed to a
 // type, cause, common address or object address it does not know
 bool isUnknownCause(unsigned cause) {
-  return cause >= 44 && cause <= 47;
+  return cause >= iec104_class::UNKNOWN_TYPE && cause <= iec104_class::UNKNOWN_IOA;
 }
 
 bool sameCommandValue(const iec_obj& a, const iec_obj& b) {
@@ -46,6 +46,9 @@ bool CommandTracker::tracksResponse(unsigned type) {
   case iec104_class::C_RD_NA_1:
   case iec104_class::P_ME_NA_1: case iec104_class::P_ME_NB_1:
   case iec104_class::P_ME_NC_1: case iec104_class::P_AC_NA_1:
+  case iec104_class::C_CI_NA_1: case iec104_class::C_CS_NA_1:
+  case iec104_class::C_RP_NA_1: case iec104_class::C_TS_TA_1:
+  case iec104_class::C_TS_NA_1: case iec104_class::C_CD_NA_1:
     return true;
   default:
     return false;
@@ -54,7 +57,7 @@ bool CommandTracker::tracksResponse(unsigned type) {
 
 // the transaction pending on the object, if it has not timed out
 CommandTracker::Command* CommandTracker::find(const iec_obj& obj, qint64 nowMs) {
-  auto it = pending.find(key(obj.ca, obj.address));
+  auto it = pending.find(key(obj));
   if (it == pending.end() || nowMs - it->sentAtMs > timeoutMs)
     return nullptr;
   return &it.value();
@@ -66,7 +69,7 @@ bool CommandTracker::begin(const iec_obj& cmd, bool fromI104M,
     return false;
   // an expired transaction still stored here is replaced: callers report
   // expired ones (takeExpired) before starting a new command
-  Command& c = pending[key(cmd.ca, cmd.address)];
+  Command& c = pending[key(cmd)];
   c.cmd = cmd;
   c.fromI104M = fromI104M;
   c.sentAtMs = nowMs;
@@ -77,12 +80,12 @@ CommandTracker::Outcome CommandTracker::onResponse(const iec_obj& resp,
                                                    qint64 nowMs,
                                                    Command* matched) {
   Command* c = find(resp, nowMs);
-  if (c == nullptr || c->cmd.type != resp.type)
+  if (c == nullptr)
     return Outcome::NotMatched;
   const Command sent = *c;
   if (matched != nullptr)
     *matched = sent;
-  const quint64 k = key(resp.ca, resp.address);
+  const quint64 k = key(resp);
 
   // refused as unknown: final whatever the select/execute state
   if (isUnknownCause(resp.cause)) {
@@ -125,20 +128,21 @@ CommandTracker::Outcome CommandTracker::onResponse(const iec_obj& resp,
 bool CommandTracker::onData(const iec_obj& obj, qint64 nowMs) {
   if (obj.cause != iec104_class::REQUEST)
     return false; // spontaneous, cyclic, GI...: not an answer to a read
-  const Command* c = find(obj, nowMs);
-  if (c == nullptr || c->cmd.type != iec104_class::C_RD_NA_1)
+  const quint64 k = key(iec104_class::C_RD_NA_1, obj.ca, obj.address);
+  auto it = pending.find(k);
+  if (it == pending.end() || nowMs - it->sentAtMs > timeoutMs)
     return false;
-  pending.remove(key(obj.ca, obj.address));
+  pending.erase(it);
   return true;
 }
 
 bool CommandTracker::cancel(const iec_obj& cmd, qint64 nowMs, Command* cancelled) {
   const Command* c = find(cmd, nowMs);
-  if (c == nullptr || c->cmd.type != cmd.type)
+  if (c == nullptr)
     return false;
   if (cancelled != nullptr)
     *cancelled = *c;
-  pending.remove(key(cmd.ca, cmd.address));
+  pending.remove(key(cmd));
   return true;
 }
 
