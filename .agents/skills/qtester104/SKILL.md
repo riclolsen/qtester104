@@ -131,6 +131,8 @@ Rules the tester enforces:
 - Commands to different objects may be outstanding at the same time; a new
   command to an object whose previous command is still unanswered is refused.
 - A command with no response within 30 seconds is logged as timed out.
+- At most 12 I-frames (`k`) go out unacknowledged; beyond that, commands are
+  refused with K WINDOW FULL in the log.
 
 Watch the log for the select confirmation, the execute confirmation and
 then the command echo row in the point table.

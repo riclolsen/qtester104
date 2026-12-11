@@ -44,6 +44,7 @@
 #include <QtWidgets/QTableWidgetItem>
 #include <functional>
 #include <map>
+#include "commandtracker.h"
 #include "iec104_class.h"
 #include "qiec104.h"
 
@@ -98,15 +99,12 @@ class MainWindow : public QMainWindow {
   void queueProtocolCall(const std::function<void(QIec104*)>& fn);
   void queueProtocolCommand(const iec_obj& obj, bool fromI104M = false,
                             bool continuesTransaction = false);
-  struct SentCommand;
-  SentCommand* pendingCommandFor(unsigned ca, unsigned address);
-  void endCommand(unsigned ca, unsigned address);
+  void stopCommandTimerIfIdle();
   void reportCommandFailure(const iec_obj& obj, const char* why);
   bool readCommandAddress(unsigned* address);
   void processDataIndication(const QVector<iec_obj>& objects);
   static QPalette lightPalette();
   static QPalette darkPalette();
-  SentCommand* matchingCommand(const iec_obj& resp);
   void sendI104MCommandResponse(const iec_obj& obj);
   // one table row per (common address, object address)
   enum PointColumn { ColAddress, ColCA, ColValue, ColType, ColCause, ColFlags,
@@ -143,17 +141,11 @@ class MainWindow : public QMainWindow {
   bool pointTableResizePending;
   int logTickCount;
 
-  // commands awaiting a response, one per object (pointKey(ca, address)),
-  // used to pair slave responses with them (select before operate executes
-  // only on the confirmation of its own transaction); commands to different
-  // objects may be outstanding at the same time, as IEC 60870-5-104 allows
-  struct SentCommand {
-    bool fromI104M = false;
-    iec_obj cmd{};
-    QElapsedTimer sentAt;
-  };
-  QHash<quint64, SentCommand> PendingCommands;
+  // commands awaiting a response, one per object; commands to different
+  // objects may be outstanding at the same time
   static constexpr qint64 CommandResponseTimeoutMs = 30000;
+  CommandTracker Commands{CommandResponseTimeoutMs};
+  QElapsedTimer CommandClock; // time base for Commands
   QTimer* tmCommandTimeout = nullptr; // reports commands left unanswered
   int SendCommands;             // 1 = allow sending commands, 0 = don't send commands
   int Hide;

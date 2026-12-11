@@ -260,6 +260,8 @@ private:
   static const int t3_testfr = 20;
   static const int t2_supervisory = 8;
   static const int t1_startdtact = 15;
+  // IEC 60870-5-104 default k: most I-frames sent without acknowledgement
+  static const int k_window = 12;
   int tout_ack = -1;      // t1 countdown waiting for the ack of sent I-frames
   unsigned short ackedVS = 0; // N(S) acknowledged so far by the slave
   void startAckTimer();

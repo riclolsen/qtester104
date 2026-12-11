@@ -4,6 +4,7 @@
 // received frames, sent commands and timers are handled; QIec104 is checked
 // for its data hand-off and connection control. Exit code = number of failures.
 
+#include "commandtracker.h"
 #include "iec104_class.h"
 #include "qiec104.h"
 
@@ -241,6 +242,155 @@ void acknowledgeTests() {
   }
 }
 
+void windowTests() {
+  FakeLink w;
+  w.startDT();
+  iec_obj c = singleCommand(5);
+  for (int i = 0; i < 12; i++)
+    w.sendCommand(&c);
+  check(w.out.size() == 12, "k=12 unacknowledged I-frames sent");
+  check(!w.sendCommand(&c) && w.out.size() == 12, "13th I-frame held back by the k window");
+  w.solicitGI();
+  check(w.out.size() == 12, "GI held back by the k window too");
+  w.feed(sframe(2)); // first frame acknowledged
+  check(w.sendCommand(&c) && w.out.size() == 13, "acknowledgement reopens the k window");
+}
+
+void testFrameTests() {
+  // the GI requested 15 s after STARTDTCON is acknowledged, then the link
+  // stays idle for t3 and a TESTFRACT goes out
+  auto idleUntilTest = [](FakeLink& t) {
+    t.startDT();
+    t.ticks(15);
+    t.feed(sframe(2));
+    t.ticks(20);
+  };
+  {
+    FakeLink t;
+    idleUntilTest(t);
+    check(t.out.size() == 2 && t.out[1][2] == 0x43, "TESTFRACT sent after t3 idle");
+    for (int i = 0; i < 15; i++) {
+      t.feed(sframe(2)); // traffic, but no TESTFRCON
+      t.onTimerSecond();
+    }
+    check(t.disconnects == 1, "other traffic doesn't replace the missing TESTFRCON");
+  }
+  {
+    FakeLink t;
+    idleUntilTest(t);
+    t.feed({0x68, 4, 0x83, 0, 0, 0}); // TESTFRCON
+    t.ticks(15);
+    check(t.disconnects == 0, "TESTFRCON stops the t1 timeout");
+  }
+}
+
+// response to a command: same type and object, given cause, P/N and S/E
+iec_obj reply(const iec_obj& cmd, unsigned cause, bool negative = false) {
+  iec_obj r = cmd;
+  r.cause = cause;
+  r.pn = negative ? iec104_class::NEGATIVE : iec104_class::POSITIVE;
+  return r;
+}
+
+void trackerTests() {
+  using O = CommandTracker::Outcome;
+  CommandTracker::Command m;
+  iec_obj a = singleCommand(100);
+  a.ca = 1;
+  iec_obj b = singleCommand(200);
+  b.ca = 1;
+
+  {
+    CommandTracker t(30000);
+    check(t.begin(a, false, false, 0) && t.begin(b, false, false, 0),
+          "commands to two objects outstanding together");
+    check(!t.begin(a, false, false, 10), "second command to a busy object refused");
+    iec_obj a2 = a;
+    a2.ca = 2;
+    check(t.begin(a2, false, false, 10), "same address at another CA is another object");
+    check(t.onResponse(reply(b, iec104_class::ACTCONFIRM), 20, &m) == O::Forward &&
+              m.cmd.address == 200,
+          "confirmations in reverse order matched to their command");
+    check(t.onResponse(reply(a, iec104_class::ACTCONFIRM), 30, &m) == O::Forward &&
+              t.begin(a, false, false, 40),
+          "confirmation frees the object");
+  }
+  {
+    // A confirmed, B started on the same object, then A's late termination
+    CommandTracker t(30000);
+    t.begin(a, true, false, 0);
+    t.onResponse(reply(a, iec104_class::ACTCONFIRM), 10, &m);
+    check(t.begin(a, true, false, 20), "next command to the object after the confirmation");
+    check(t.onResponse(reply(a, iec104_class::ACTTERM), 30, &m) == O::Ignored,
+          "late activation termination ignored");
+    check(t.onResponse(reply(a, iec104_class::ACTCONFIRM), 40, &m) == O::Forward &&
+              m.fromI104M,
+          "the next command still gets its own confirmation");
+  }
+  {
+    CommandTracker t(30000);
+    iec_obj sel = a;
+    sel.se = iec104_class::SELECT;
+    t.begin(sel, true, false, 0);
+    check(t.onResponse(reply(sel, iec104_class::ACTCONFIRM), 10, &m) == O::Execute,
+          "positive select confirmation asks for the execute");
+    iec_obj exe = sel;
+    exe.se = iec104_class::EXECUTE;
+    check(t.begin(exe, true, true, 10), "execute continues the select transaction");
+    check(t.onResponse(reply(exe, iec104_class::ACTCONFIRM), 20, &m) == O::Forward,
+          "execute confirmation completes it");
+    iec_obj other = sel;
+    other.scs = 0;
+    t.begin(sel, false, false, 30);
+    check(t.onResponse(reply(other, iec104_class::ACTCONFIRM), 40, &m) == O::SelectMismatch &&
+              t.isEmpty(),
+          "select confirmed with another value not executed");
+  }
+  {
+    CommandTracker t(30000);
+    t.begin(a, true, false, 0);
+    check(t.onResponse(reply(a, 47, true), 10, &m) == O::Refused && t.isEmpty(),
+          "unknown object address (COT 47) ends the transaction");
+  }
+  {
+    CommandTracker t(30000);
+    iec_obj rd{};
+    rd.type = iec104_class::C_RD_NA_1;
+    rd.ca = 1;
+    rd.address = 300;
+    t.begin(rd, false, false, 0);
+    iec_obj value{};
+    value.type = iec104_class::M_SP_NA_1;
+    value.ca = 1;
+    value.address = 300;
+    value.cause = iec104_class::SPONTANEOUS;
+    check(!t.onData(value, 10) && !t.isEmpty(), "spontaneous data doesn't answer a read");
+    value.cause = iec104_class::REQUEST;
+    check(t.onData(value, 20) && t.isEmpty(), "requested data completes the read");
+  }
+  {
+    CommandTracker t(30000);
+    t.begin(a, true, false, 0);
+    t.begin(b, false, false, 20000);
+    check(t.takeExpired(30000).isEmpty(), "nothing expires within the timeout");
+    const auto expired = t.takeExpired(30001);
+    check(expired.size() == 1 && expired[0].cmd.address == 100 && expired[0].fromI104M,
+          "each command times out on its own");
+    check(t.onResponse(reply(a, iec104_class::ACTCONFIRM), 30002, &m) == O::NotMatched,
+          "a reply after the timeout is not matched");
+    t.begin(a, true, false, 30010);
+    check(t.takeAll().size() == 2 && t.isEmpty(), "connection loss takes every command");
+  }
+  {
+    CommandTracker t(30000);
+    t.begin(a, true, false, 0);
+    iec_obj other = a;
+    other.type = iec104_class::C_DC_NA_1;
+    check(!t.cancel(other, 10, &m), "cancel needs the same type");
+    check(t.cancel(a, 10, &m) && m.fromI104M && t.isEmpty(), "command not sent is cancelled");
+  }
+}
+
 void logTests() {
   TLogMsg log;
   log.activateLog();
@@ -299,6 +449,9 @@ int main(int argc, char** argv) {
   receiveTests();
   framingTests();
   acknowledgeTests();
+  windowTests();
+  testFrameTests();
+  trackerTests();
   logTests();
   workerTests();
   std::printf("%d failure(s)\n", failures);

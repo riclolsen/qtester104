@@ -14,11 +14,13 @@ CONFIG += c++17
 SOURCES += main.cpp \
     appwindow.cpp \
     mainwindow.cpp \
+    commandtracker.cpp \
     iec104_class.cpp \
     logmsg.cpp \
     qiec104.cpp
 HEADERS += appwindow.h \
     mainwindow.h \
+    commandtracker.h \
     iec104_types.h \
     iec104_class.h \
     logmsg.h \

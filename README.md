@@ -184,8 +184,13 @@ Commands are only sent when `ALLOW_COMMANDS=1`. Addresses must be valid (0 to
 reported in the log and not sent. Commands to different objects may be
 outstanding at the same time; a new command to an object that still has a
 command awaiting its response is refused (ANOTHER COMMAND TO THIS OBJECT IS IN
-PROGRESS). A command that gets no response within 30 seconds is reported as
-timed out.
+PROGRESS). A command is answered by its activation confirmation, by the
+slave refusing it as unknown (causes 44 to 47), or, for a read command, by the
+requested data (cause 5); an activation termination arriving later doesn't
+end the next command to that object. A command that gets no response within
+30 seconds is reported as timed out. At most 12 I-frames (the IEC-104 default
+`k`) are sent without acknowledgement; while that window is full, commands and
+interrogations are refused and logged (K WINDOW FULL).
 
 **Log and theme.** The message log shows the protocol frames and errors.
 **Copy Log** copies it to the clipboard, and **AutoScroll** keeps the newest
@@ -310,6 +315,7 @@ On a headless Linux machine, run it with `QT_QPA_PLATFORM=offscreen`.
 | `appwindow.*`                   | Tab container; one tab per `[RTUn]` section.              |
 | `mainwindow.*`                  | RTU tab: UI logic, configuration, commands.              |
 | `mainwindow.ui`                 | Qt Designer form.                                        |
+| `commandtracker.*`              | Pairs command responses with pending commands.            |
 | `iec104_class.*`                | Protocol engine; pure C++, no platform or GUI dependencies. |
 | `qiec104.*`                     | Qt transport: TCP/TLS socket and worker thread.           |
 | `iec104_types.h`                | Protocol structures and ASDU types.                       |

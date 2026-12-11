@@ -411,12 +411,24 @@ void iec104_class::ackReceived(unsigned short nr) {
     tout_ack = t1_startdtact;    // progress, restart t1 for the rest
 }
 
+// every I-frame sent goes through here: the link must be started and the
+// k window must have room (at most k I-frames sent and not acknowledged)
 bool iec104_class::checkReadyToTransmit(const char* what) {
-  if (connectedTCP && TxOk)
-    return true;
-  string msg = string("     LINK NOT READY (NO STARTDTCON), ") + what + " NOT SENT";
-  mLog.pushMsg(msg.c_str());
-  return false;
+  if (!(connectedTCP && TxOk)) {
+    string msg = string("     LINK NOT READY (NO STARTDTCON), ") + what + " NOT SENT";
+    mLog.pushMsg(msg.c_str());
+    return false;
+  }
+  // N(S) counts in steps of 2 (bit 0 is the frame format)
+  const unsigned outstanding = static_cast<unsigned short>(VS - ackedVS) / 2u;
+  if (outstanding >= unsigned(k_window)) {
+    stringstream oss;
+    oss << "     K WINDOW FULL (" << k_window << " I-FRAMES NOT ACKNOWLEDGED), "
+        << what << " NOT SENT";
+    mLog.pushMsg(oss.str().c_str());
+    return false;
+  }
+  return true;
 }
 
 void iec104_class::solicitGI() {
@@ -751,7 +763,8 @@ void iec104_class::parseAPDU(iec_apdu* papdu, int sz, bool accountandrespond) {
   }
 
   if (accountandrespond) {
-    tout_testfr_con = -1;       // any frame received proves the link is alive
+    // traffic restarts the idle detection; an outstanding TESTFRACT still
+    // needs its own TESTFRCON (cleared there), as t1 applies to it
     if (connectedTCP && TxOk)
       tout_testfr = t3_testfr;  // restart the idle detection timer
   }
@@ -816,7 +829,7 @@ void iec104_class::parseAPDU(iec_apdu* papdu, int sz, bool accountandrespond) {
 
         case TESTFRCON:
           mLog.pushMsg("     TESTFRCON");
-          // do what?
+          tout_testfr_con = -1; // test frame confirmed, no t1 timeout
           break;
 
         case SUPERVISORY:
