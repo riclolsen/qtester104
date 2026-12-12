@@ -28,8 +28,8 @@ native Schannel TLS backend.
 To release, push a tag pointing to a commit containing this workflow, for example:
 
 ```sh
-git tag V3.3.0
-git push origin V3.3.0
+git tag V3.3.1
+git push origin V3.3.1
 ```
 
 Use Actions → Build release binaries → Run workflow to test builds without
