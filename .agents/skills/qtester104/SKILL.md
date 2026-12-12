@@ -109,8 +109,8 @@ keeps running.
 
 ## 5. Send a command
 
-1. Pick the type in **Command Type**. The picker offers 45-50, 58-63,
-   101, 102, 103, 105, 107 and 110-113.
+1. Pick the type in **Command Type**. The picker offers 45-51, 58-64,
+   100-107 and 110-113.
 2. Enter the common address in **ASDU Addr.** and the object address in
    **Command Address**, either as one decimal number or, with **8-8-8 IOA
    Format** checked, as three octets.

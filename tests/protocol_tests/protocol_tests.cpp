@@ -122,6 +122,13 @@ void commandTests() {
   g.startDT();
   g.solicitGI();
   check(g.out.size() == 1, "GI sent after STARTDTCON");
+  g.solicitInterrogation(21, 0x0203);
+  check(g.out.size() == 2 && g.out[1][6] == 100 && g.out[1][10] == 0x03 && g.out[1][11] == 0x02 &&
+            g.out[1][15] == 21,
+        "group interrogation sent to the given common address");
+  g.solicitInterrogation(20);
+  check(g.out.size() == 3 && g.out[2][10] == 1 && g.out[2][11] == 0,
+        "interrogation without a common address uses the link address");
 }
 
 void receiveTests() {

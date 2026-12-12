@@ -521,7 +521,7 @@ void iec104_class::solicitGI() {
   tout_gi = gi_retry_time;
 }
 
-void iec104_class::solicitInterrogation(char group) {
+void iec104_class::solicitInterrogation(char group, uint16_t ca) {
   iec_apdu wapdu;
 
   if (!checkReadyToTransmit("INTERROGATION"))
@@ -538,7 +538,7 @@ void iec104_class::solicitInterrogation(char group) {
   wapdu.asduh.t = 0;
   wapdu.asduh.pn = 0;
   wapdu.asduh.oa = masterAddress;
-  wapdu.asduh.ca = slaveAddress;
+  wapdu.asduh.ca = ca != 0 ? ca : slaveAddress;
   wapdu.dados[0] = 0x00;
   wapdu.dados[1] = 0x00;
   wapdu.dados[2] = 0x00;
@@ -547,7 +547,8 @@ void iec104_class::solicitInterrogation(char group) {
   VS += 2;
   startAckTimer();
   char buflog[1000];
-  sprintf(buflog, "     INTERROGATION GROUP %d", group);
+  sprintf(buflog, "     INTERROGATION GROUP %d CA %u", static_cast<unsigned char>(group),
+          unsigned(wapdu.asduh.ca));
   mLog.pushMsg(buflog);
   tout_gi = gi_retry_time;
 }

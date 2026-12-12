@@ -149,6 +149,11 @@ Use 1 or 2 for digital double</string>
       </item>
       <item>
        <property name="text">
+        <string>100: Interrogation Command - C_IC_NA_1</string>
+       </property>
+      </item>
+      <item>
+       <property name="text">
         <string>101: Counter Interrogation Command - C_CI_NA_1</string>
        </property>
       </item>

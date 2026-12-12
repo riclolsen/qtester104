@@ -270,6 +270,7 @@ equivalent in brackets.
 |   63 | `C_SE_TC_1`    | Set-point, short floating point value, with CP56Time2a tag.  |
 |   51 | `C_BO_NA_1`    | 32-bit bitstring command; value in decimal or `0x` hex.      |
 |   64 | `C_BO_TA_1`    | 32-bit bitstring command with CP56Time2a time tag.           |
+|  100 | `C_IC_NA_1`    | Interrogation command; the value is the QOI (20 station, 21–36 groups). |
 |  101 | `C_CI_NA_1`    | Counter interrogation command.                              |
 |  102 | `C_RD_NA_1`    | Read command.                                               |
 |  103 | `C_CS_NA_1`    | Clock synchronization command.                              |
@@ -287,7 +288,7 @@ equivalent in brackets.
 | Type | Identification | Content                                                        |
 | ---: | -------------- | -------------------------------------------------------------- |
 |   70 | `M_EI_NA_1`    | End of initialization, logged with its cause (local power on, local manual reset, remote reset) and whether local parameters changed. |
-|  100 | `C_IC_NA_1`    | General interrogation, group 20: sent by **GI**, repeated when `GI_PERIOD` is set. |
+|  100 | `C_IC_NA_1`    | General interrogation, QOI 20: sent by **GI**, repeated when `GI_PERIOD` is set. Also in **Command Type** for any QOI. |
 
 The confirmations of the station commands (counter interrogation, clock
 synchronization, reset process and the test commands) are decoded, logged and

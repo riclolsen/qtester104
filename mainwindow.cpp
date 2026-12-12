@@ -716,11 +716,18 @@ void MainWindow::on_pbSendCommandsButton_clicked() {
   QDateTime current = QDateTime::currentDateTime();
 
   switch (obj.type) {
-  case iec104_class::C_IC_NA_1: // Interrogation
-    queueProtocolCall([group = ui->leCmdValue->text().toInt()](QIec104* worker) {
-      worker->solicitInterrogation(static_cast<char>(group));
+  case iec104_class::C_IC_NA_1: { // Interrogation
+    bool ok = false;
+    const uint qoi = ui->leCmdValue->text().trimmed().toUInt(&ok);
+    if (!ok || qoi > 255) {
+      i104->mLog.pushMsg("     INVALID QOI (0 TO 255; 20 = STATION, 21-36 = GROUPS), NOT SENT");
+      return;
+    }
+    queueProtocolCall([qoi, ca = obj.ca](QIec104* worker) {
+      worker->solicitInterrogation(static_cast<char>(qoi), ca);
     });
     return;
+  }
   case iec104_class::C_SC_NA_1:
   case iec104_class::C_SC_TA_1:
     obj.scs = static_cast<unsigned char>(ui->leCmdValue->text().toUInt());

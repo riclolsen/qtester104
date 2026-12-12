@@ -232,7 +232,8 @@ public:
                           // connection
 
   void solicitGI();                           // General Interrogation
-  void solicitInterrogation(char group = 20); // Group interrogation
+  // station (QOI 20) or group (21..36) interrogation; ca 0 = link address
+  void solicitInterrogation(char group = 20, uint16_t ca = 0);
   void setSecondaryIP(char *ip);
   void setSecondaryIP_backup(char *ip);
   char *getSecondaryIP();
